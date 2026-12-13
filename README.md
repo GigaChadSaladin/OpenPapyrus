@@ -53,7 +53,9 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     as `Game.GetPlayer` or `ObjectReference.GetItemCount`) is parked and gets one such call per `Update`, about one per frame.
     The engine lets workers hand those calls to the update thread while `Update` runs: the update thread opens a window at
     the start of `Update` and serves the handed-over calls at the end of it, for the rest of the update budget. Hundreds of
-    calls per frame are served instead of one per script. Latent natives are handed over too.
+    calls per frame are served instead of one per script. Latent natives are handed over too. Natives that scripts poll right
+    after starting something (`UI.IsMenuOpen`, `Utility.IsInMenuMode`, `Scene.IsPlaying`, ...) are kept a frame apart, see
+    [polling readers](src/engine/README.md#polling-readers-keep-a-frame).
     See the [engine README](src/engine/README.md#update-window).
 - **Missing type references.** In vanilla, a script that uses a type from a mod that is not installed (an optional framework,
     for example) survives or dies depending on load order: a script linked before the missing type is processed keeps working

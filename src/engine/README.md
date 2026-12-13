@@ -256,6 +256,40 @@ still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`Taskle
 worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
 `Update` is not running alongside them.
 
+### Polling readers keep a frame
+
+Code: `RequiresSlowPacing` and its check in `AttemptFunctionCall` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** a stack's non-tasklet natives run in the message loop, one per `Update`. Many scripts start something the game finishes
+later in the frame and then poll for it on the next call (`UI.OpenCustomMenu`, then `While UI.IsMenuOpen(...)`). The frame between
+the two calls is what makes the poll see the started state.
+
+**Engine:** the [update window](#update-window) serves both calls inside one `Update`, microseconds apart, so the poll can read the state
+before it exists. The loop then ends at once. This broke The Book of Origins (its menu opened with no listener, "Continue" and "Random" did
+nothing). Reference mode is unaffected.
+
+**Rule:** `RequiresSlowPacing` is a manual list of native `class.function` pairs (case-insensitive) that scripts are known to poll this way. When a
+worker would hand one of them to the update window, `AttemptFunctionCall` parks the stack instead (`kRetryCall`, `SuspendReason::kOther`). The synchronous
+sweep (`SuspendedStackManager::Update(false)`, the end of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTasklets` false, so it
+runs inline on the next `Update` and is never handed over (or re-parked). With the window closed the call takes the queue path, which also lands in a later `Update`.
+
+| Reader | Polled after |
+|---|---|
+| `UI.IsMenuOpen`, `Utility.IsInMenuMode` | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `Actor.ShowBarterMenu`, `ObjectReference.Activate` on a container or crafting station |
+| `ObjectReference.IsInDialogueWithPlayer` | `ObjectReference.Activate` on an actor |
+| `ObjectReference.GetAnimationVariableBool`, `GetAnimationVariableInt`, `GetAnimationVariableFloat` | `Actor.DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent` |
+| `ObjectReference.GetOpenState` | `ObjectReference.Activate` on a door |
+| `Scene.IsPlaying` | `Scene.Start` |
+
+Adding a reader: add its `class.function` to `pollingFunctions`. The class is the one that declares the function (`ObjectReference.GetOpenState`, not
+`Actor`), as the dump of bound natives shows it.
+
+**Limits:**
+- A reader runs at least one `Update` after a starter that was handed over or run from the message loop. It can run later: the sweep takes at most 25
+  stacks per `Update` and shares its list with other `kOther` parks. Later is acceptable for polling.
+- Rare exception: a starter executed by the vanilla resume loop (a stack restored from a save) runs before the sweep, so its reader can run in the same `Update`.
+- The sweep has to stay synchronous. A retry from another thread passes `a_callingFromTasklets` true, sees the open window, parks again and starves the reader.
+
 ### Natives never run on tasklet workers
 
 Code: the `functionCallableFromTasklets` check in `AttemptFunctionCall` in

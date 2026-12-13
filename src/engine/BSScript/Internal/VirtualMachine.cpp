@@ -251,6 +251,38 @@ namespace
 		}
 		return false;
 	}
+
+	// As-is, all known native functions play nice with the new engine. However, many scripts are created and assume the slow pacing, specifically scripts that start
+	// an event (menu open, combat, etc.) then immediately poll for when it finishes. The reference VM plays nice with the poll taking one frame later so the start
+	// event can fully run. Open Papyrus does not give this grace, and the below functions that are known to be used for polling this way are intentionally kept slow
+	// to avoid breaking compatibility with existing scripts
+	// NOTE: This is a bandaid fix! Scripts should always wait before polling rather than polling immediately to stay compatible
+	// with any other mods that try to speedup Papyrus
+	// TODO: Worth considering if this should be all reader functions whose result can't realistically change in the same frame for ultra compatibility
+	bool IsUsedForPolling(const BSTSmartPointer<IFunction>& a_function)
+	{
+		if (!a_function->GetIsNative()) {
+			return false;
+		}
+
+		static std::vector<std::pair<std::string, std::string>> pollingFunctions{
+			{ "UI", "IsMenuOpen" },                              // Polling for opening menu
+			{ "Utility", "IsInMenuMode" },                       // Polling for opening menu (OpenInventory, ShowBarterMenu, Activate on a container)
+			{ "ObjectReference", "IsInDialogueWithPlayer" },     // Polling for dialogue to start after Activate on an actor
+			{ "ObjectReference", "GetAnimationVariableBool" },   // Polling for an animation to start after DrawWeapon, SheatheWeapon, SendAnimationEvent
+			{ "ObjectReference", "GetAnimationVariableInt" },    // Same as the Bool variant
+			{ "ObjectReference", "GetAnimationVariableFloat" },  // Same as the Bool variant
+			{ "ObjectReference", "GetOpenState" },               // Polling for a door to start moving after Activate
+			{ "Scene", "IsPlaying" }                             // Polling for a scene to start after Scene.Start
+		};
+
+		auto className = a_function->GetObjectTypeName();
+		auto fnName = a_function->GetName();
+
+		return std::ranges::any_of(pollingFunctions, [&](const std::pair<std::string, std::string>& a_pair) {
+			return _stricmp(a_pair.first.c_str(), className.c_str()) == 0 && _stricmp(a_pair.second.c_str(), fnName.c_str()) == 0;
+		});
+	}
 }
 
 namespace
@@ -2400,6 +2432,15 @@ namespace Engine::BSScript::Internal
 		// `a_callingFromTasklets` is only ever true on a tasklet worker thread (CodeTasklet::HandleCALL, and the resume paths forward the flag they were given, the update
 		// thread always passes false), so the update thread can never end up waiting for itself here
 		const bool handOverToUpdateThread = a_callingFromTasklets && !functionCallableFromTasklets && IsUpdateWindowOpen();
+
+		if (handOverToUpdateThread && IsUsedForPolling(function)) {
+			// Specific functions are known to be used in polling loops that require a frame to be accurate
+			// Suspend them to ensure they are always retried on the next frame, not this one
+			releaseTakenLock();
+			a_stack->state = Stack::State::kRetryCall;
+			SuspendStack(a_stack, a_query, { .reason = SuspendReason::kOther });
+			return FunctionCallStatus::kStalled;
+		}
 
 		if (!a_callingFromTasklets || functionCallableFromTasklets || handOverToUpdateThread) {
 			if (!ValidateSignatureAndFixupNones(function, args, errorLogger, a_stack)) {
