@@ -65,7 +65,6 @@ namespace hook
 
 		static void Install()
 		{
-			// TODO: VR validation
 			REL::Relocation<> target;
 			if (REL::Module::IsVR() || REL::Module::IsSE() || REL::Module::IsAtLeast({ 1, 7, 0, 0 })) {
 				target = REL::Relocation(REL::RelocationID(53108, 53919), REL::VariantOffset(0xB6F, 0xBA5, 0xBA2));
@@ -93,7 +92,13 @@ namespace hook
 		static void Install()
 		{
 			{
-				const auto target = REL::Relocation(REL::RelocationID(35593, 36601), REL::VariantOffset(0x4D3, 0x5E4, 0x4F5));
+				REL::Relocation<> target;
+				if (REL::Module::IsVR() || REL::Module::IsSE() || REL::Module::IsAtLeast({ 1, 6, 660, 0 })) {
+					target = REL::Relocation(REL::RelocationID(35593, 36601), REL::VariantOffset(0x4D3, 0x5E4, 0x4F5));
+				} else {
+					// AE, targeted at 1.6.659 or below
+					target = REL::Relocation(REL::RelocationID(0, 36601), REL::VariantOffset(0x0, 0x5C8, 0x0));
+				}
 				util::verify_call_instruction(target.address());
 				util::write_thunk_call<SkyrimVMCtorHook>(target.address());
 
