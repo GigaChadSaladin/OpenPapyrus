@@ -112,17 +112,12 @@ namespace Engine::BSScript::Internal
 
 		void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable) override;
 #if defined(EXCLUSIVE_SKYRIM_VR)
-		void* New_1B([[maybe_unused]] std::uint64_t a_unk1, [[maybe_unused]] std::uint64_t a_unk2, [[maybe_unused]] std::uint64_t a_unk3) override {
-			CRASH_FOR_RE()
-				STUB_PENDING_RE()
-		};
+		// NOTE: This is somewhat fragile. std::function matches VR currently, but this is an implementation detail of MSVC, so any other toolsets could be different!
+		void ForEachBoundObjectVR(VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor) override;
 #endif
 		void ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor) override;
 #if defined(EXCLUSIVE_SKYRIM_VR)
-		void* New_1D([[maybe_unused]] std::uint64_t a_unk1, [[maybe_unused]] std::uint64_t a_unk2, [[maybe_unused]] std::uint64_t a_unk3) override {
-			CRASH_FOR_RE()
-				STUB_PENDING_RE()
-		};
+		bool ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName) override;
 #endif
 		bool FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const override;
 

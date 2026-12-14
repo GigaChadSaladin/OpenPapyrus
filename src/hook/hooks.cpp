@@ -1,5 +1,7 @@
 #include "hooks.h"
 
+using namespace RE;
+
 namespace
 {
 	BSTStaticFreeList<BSTSmartPointer<SkyrimScript::DelayFunctor>, 0x4000> renderSafeFunctorPool1;

@@ -821,6 +821,37 @@ namespace Source::BSScript::Internal
 		SetCallableFromTasklets1(a_className, nullptr, a_fnName, a_callable);
 	}
 
+#ifdef EXCLUSIVE_SKYRIM_VR
+	void VirtualMachine::ForEachBoundObjectVR(const VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor)
+	{
+		BSSpinLockGuard guard(attachedScriptsLock);
+
+		const auto it = attachedScripts.find(a_handle);
+		if (it == attachedScripts.end()) {
+			return;
+		}
+
+		const auto& attachedObjects = it->second;
+
+		// A handle with a single script is visited through a pinned copy of its object. The reference keeps it alive, and the visit never touches the array again,
+		// so a visitor that binds or unbinds (moving the inline entry or erasing the array) cannot invalidate the loop. The engine does the same
+		// for size 1 only; larger arrays are iterated in place, so that part stays as-is
+		if (attachedObjects.size() == 1) {
+			const BSTSmartPointer pinned(attachedObjects[0].get());
+			a_functor(pinned.get(), attachedObjects[0].DiskLoaded());
+			return;
+		}
+
+		auto result = BSContainer::ForEachResult::kContinue;
+		for (const auto& object : attachedObjects) {
+			if (result == BSContainer::ForEachResult::kStop) {
+				break;
+			}
+			result = a_functor(object.get(), object.DiskLoaded());
+		}
+	}
+#endif
+
 	void VirtualMachine::ForEachBoundObject(const VMHandle a_handle, IForEachScriptObjectFunctor* a_functor)
 	{
 		BSSpinLockGuard guard(attachedScriptsLock);
@@ -837,7 +868,7 @@ namespace Source::BSScript::Internal
 		// for size 1 only; larger arrays are iterated in place, so that part stays as-is
 		if (attachedObjects.size() == 1) {
 			const BSTSmartPointer pinned(attachedObjects[0].get());
-			a_functor->Visit(pinned.get());
+			a_functor->Visit(pinned.get(), attachedObjects[0].DiskLoaded());
 			return;
 		}
 
@@ -846,9 +877,20 @@ namespace Source::BSScript::Internal
 			if (result != IForEachScriptObjectFunctor::ForEachResult::kContinue) {
 				break;
 			}
-			result = a_functor->Visit(object.get());
+			result = a_functor->Visit(object.get(), object.DiskLoaded());
 		}
 	}
+
+#ifdef EXCLUSIVE_SKYRIM_VR
+	bool VirtualMachine::ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName)
+	{
+		const BSTSmartPointer type(a_object->type);
+		BSTSmartPointer<ObjectTypeInfo>       foundType;
+		BSTSmartPointer<IFunction>            foundFunc;
+
+		return GetMemberMethod(type, a_fnName, a_object->currentState, foundType, foundFunc) && foundFunc != nullptr;
+	}
+#endif
 
 	bool VirtualMachine::FindBoundObject(const VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const
 	{

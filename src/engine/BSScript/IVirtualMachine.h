@@ -55,11 +55,12 @@ namespace Engine
 			virtual void SetCallableFromTasklets1(const char* a_className, const char* a_stateName, const char* a_fnName, bool a_callable) = 0;                                        // 19
 			virtual void SetCallableFromTasklets2(const char* a_className, const char* a_fnName, bool a_callable) = 0;                                                                 // 1A
 #if defined(EXCLUSIVE_SKYRIM_VR)
-			virtual void* New_1B(std::uint64_t a_unk1, std::uint64_t a_unk2, std::uint64_t a_unk3) = 0;
+			// NOTE: This is somewhat fragile. std::function matches VR currently, but this is an implementation detail of MSVC, so any other toolsets could be different!
+			virtual void ForEachBoundObjectVR(VMHandle a_handle, std::function<RE::BSContainer::ForEachResult(RE::BSScript::Object*, bool)> a_functor) = 0;
 #endif
 			virtual void ForEachBoundObject(VMHandle a_handle, IForEachScriptObjectFunctor* a_functor) = 0; // 1B, 1C
 #if defined(EXCLUSIVE_SKYRIM_VR)
-			virtual void* New_1D(std::uint64_t a_unk1, std::uint64_t a_unk2, std::uint64_t a_unk3) = 0;
+			virtual bool ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName) = 0;
 #endif
 			virtual bool                       FindBoundObject(VMHandle a_handle, const char* a_className, BSTSmartPointer<Object>& a_result) const = 0;                                                                                  // 1C
 			virtual void                       MoveBoundObjects(VMHandle a_from, VMHandle a_to) = 0;                                                                                                                                      // 1D

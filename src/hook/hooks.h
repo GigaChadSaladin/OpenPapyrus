@@ -87,7 +87,7 @@ namespace hook
 
 	struct SkyrimVMCtorHook
 	{
-		static SkyrimVM* thunk(SkyrimVM* a_skyrimVM);
+		static RE::SkyrimVM* thunk(RE::SkyrimVM* a_skyrimVM);
 		static inline REL::Relocation<decltype(thunk)> func;
 
 		static void Install()
