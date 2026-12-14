@@ -34,15 +34,19 @@ namespace
 
 		auto cur = a_cursor;
 		while (!empty) {
-			if (!a_shouldErase(a_array[cur])) {
-				++cur;
-			} else {
+			if (a_shouldErase(a_array[cur])) {
 				a_array.erase(&a_array[cur]);  // the smart pointer releases the array's reference (original: decrement + free on zero)
 				empty = a_array.empty();
 				if (!empty && a_cursor >= a_array.size()) {
 					a_cursor = a_array.size() - 1;
 				}
 			}
+			// DIVERGENCE: vanilla only advanced `cur` when nothing was erased. After an erase at the starting cursor `cur == a_cursor`
+			// still holds, so the lap check below ended the pass after a single release and the rest of the cleanup budget went unused
+			// (the same vanilla bug GC Bug Fix patches in ProcessArrayCleanup/ProcessObjectCleanup). Always advancing matches that fix.
+			// One pass does not release everything: the erase shifts the next element into `cur`, which this advance skips, so it is
+			// examined on a later pass
+			++cur;
 
 			if (cur >= a_array.size()) {
 				cur = 0;
