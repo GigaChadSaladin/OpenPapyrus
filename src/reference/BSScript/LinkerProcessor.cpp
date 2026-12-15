@@ -146,7 +146,13 @@ namespace
 			const auto index = static_cast<std::uint32_t>(bitIndex);
 
 			while (userFlagNamesByBitIndex.size() <= index) {
-				userFlagNamesByBitIndex.emplace_back();
+				// Fill a gap in the user-flag table with the pooled "" like vanilla CopyFromLinkedType does (1.6.1170: 0x141427A4A).
+				// A default BSFixedString is NULL, and the engine's TestUserFlag (0x14142A830) calls _stricmp(slot, "conditional") on
+				// every slot without a NULL check, so a Conditional script whose flag table has a gap (for example conditional=1 but
+				// no hidden=0) crashed in condition evaluation (GetVMQuestVariable / GetVMScriptVariable) with c0000409 in ucrtbase.
+				// The cast selects the const char* constructor, which pools "" through the game; the string_view constructor skips
+				// empty strings and would leave the slot NULL.
+				userFlagNamesByBitIndex.emplace_back(static_cast<const char*>(""));
 			}
 
 			userFlagNamesByBitIndex[index] = flagName;
