@@ -280,6 +280,10 @@ namespace Engine::BSScript::Internal
 		void CleanupStack(const BSTSmartPointer<Stack>& a_stack);  // 0x12646F0
 
 	private:
+		// Compile-time layout guards, defined below the class (a member function so offsetof can name the private members).
+		// Never called; it only holds static_asserts.
+		static void CheckVanillaLayout() noexcept;
+
 		void ProcessResetQueue(float a_budget);  // 0x1262BD0
 
 		// DIVERGENCE: Takes the start and the total budget of the owning Update, the update window serving phase at its end measures against them
@@ -397,7 +401,77 @@ namespace Engine::BSScript::Internal
 	};
 
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");
-	//static_assert(sizeof(VirtualMachine) == 0x9518);
+	// The game and other SKSE plugins read this VM through the vanilla layout, so every vanilla member must stay at its vanilla
+	// offset and new members may only go after readableTypeTable ("New data here"). sizeof is not asserted on purpose (new data
+	// grows it); the end-of-vanilla checks below take its place. Offsets are the member comments above, which match
+	// CommonLibSSE-NG RE/V/VirtualMachine.h (its own sizeof(VirtualMachine) == 0x9518 assert). Members are the same on SE/AE/VR
+	// (only the vtables differ). -Wno-invalid-offsetof is already set by the project flags (VirtualMachine is not standard-layout).
+	inline void VirtualMachine::CheckVanillaLayout() noexcept
+	{
+		static_assert(offsetof(VirtualMachine, errorLogger) == 0x80);
+		static_assert(offsetof(VirtualMachine, memoryPagePolicy) == 0x88);
+		static_assert(offsetof(VirtualMachine, handlePolicy) == 0x90);
+		static_assert(offsetof(VirtualMachine, objectBindPolicy) == 0x98);
+		static_assert(offsetof(VirtualMachine, freezeQuery) == 0xA0);
+		static_assert(offsetof(VirtualMachine, stackCallbackSaveInterface) == 0xA8);
+		static_assert(offsetof(VirtualMachine, profilePolicy) == 0xB0);
+		static_assert(offsetof(VirtualMachine, savePatcherInterface) == 0xB8);
+		static_assert(offsetof(VirtualMachine, typeInfoLock) == 0xC0);
+		static_assert(offsetof(VirtualMachine, linker) == 0xC8);
+		static_assert(offsetof(VirtualMachine, objectTypeMap) == 0x158);
+		static_assert(offsetof(VirtualMachine, typeIDToObjectType) == 0x188);
+		static_assert(offsetof(VirtualMachine, objectTypeToTypeID) == 0x1B8);
+		static_assert(offsetof(VirtualMachine, typesToUnload) == 0x1E8);
+		static_assert(offsetof(VirtualMachine, funcQueueLock) == 0x200);
+		static_assert(offsetof(VirtualMachine, funcMsgPool) == 0x208);
+		static_assert(offsetof(VirtualMachine, funcMsgQueue) == 0x8220);
+		static_assert(offsetof(VirtualMachine, overflowFuncMsgs) == 0x8248);
+		static_assert(offsetof(VirtualMachine, vmTasks) == 0x8260);
+		static_assert(offsetof(VirtualMachine, uiWaitingFunctionMessages) == 0x8278);
+		static_assert(offsetof(VirtualMachine, overstressed) == 0x827C);
+		static_assert(offsetof(VirtualMachine, initialized) == 0x827D);
+		static_assert(offsetof(VirtualMachine, suspendQueue1) == 0x8280);
+		static_assert(offsetof(VirtualMachine, suspendQueue2) == 0x8AA0);
+		static_assert(offsetof(VirtualMachine, overflowSuspendArray1) == 0x92C0);
+		static_assert(offsetof(VirtualMachine, overflowSuspendArray2) == 0x92D8);
+		static_assert(offsetof(VirtualMachine, suspendQueueLock) == 0x92F0);
+		static_assert(offsetof(VirtualMachine, stacksToResume) == 0x92F8);
+		static_assert(offsetof(VirtualMachine, stacksToResumeOverflow) == 0x9300);
+		static_assert(offsetof(VirtualMachine, stacksToSuspend) == 0x9308);
+		static_assert(offsetof(VirtualMachine, stacksToSuspendOverflow) == 0x9310);
+		static_assert(offsetof(VirtualMachine, runningStacksLock) == 0x9318);
+		static_assert(offsetof(VirtualMachine, allRunningStacks) == 0x9320);
+		static_assert(offsetof(VirtualMachine, waitingLatentReturns) == 0x9350);
+		static_assert(offsetof(VirtualMachine, nextStackID) == 0x9380);
+		static_assert(offsetof(VirtualMachine, frozenStacksLock) == 0x9384);
+		static_assert(offsetof(VirtualMachine, frozenStacks) == 0x9390);
+		static_assert(offsetof(VirtualMachine, frozenStacksCount) == 0x9398);
+		static_assert(offsetof(VirtualMachine, freezeState) == 0x939C);
+		static_assert(offsetof(VirtualMachine, attachedScriptsLock) == 0x93A0);
+		static_assert(offsetof(VirtualMachine, attachedScripts) == 0x93A8);
+		static_assert(offsetof(VirtualMachine, nextObjectToClean) == 0x93D8);
+		static_assert(offsetof(VirtualMachine, objectsAwaitingCleanup) == 0x93E0);
+		static_assert(offsetof(VirtualMachine, arraysLock) == 0x93F8);
+		static_assert(offsetof(VirtualMachine, nextArrayToClean) == 0x9400);
+		static_assert(offsetof(VirtualMachine, arrays) == 0x9408);
+		static_assert(offsetof(VirtualMachine, objectResetLock) == 0x9420);
+		static_assert(offsetof(VirtualMachine, objectsAwaitingReset) == 0x9428);
+		static_assert(offsetof(VirtualMachine, objectLock) == 0x9440);
+		static_assert(offsetof(VirtualMachine, objectTable) == 0x9448);
+		static_assert(offsetof(VirtualMachine, arrayTable) == 0x9478);
+		static_assert(offsetof(VirtualMachine, queuedUnbindLock) == 0x94A8);
+		static_assert(offsetof(VirtualMachine, queuedUnbinds) == 0x94B0);
+		static_assert(offsetof(VirtualMachine, saveGameVersion) == 0x94C8);
+		static_assert(offsetof(VirtualMachine, scriptCount) == 0x94CC);
+		static_assert(offsetof(VirtualMachine, arrayCount) == 0x94D0);
+		static_assert(offsetof(VirtualMachine, writableStringTable) == 0x94D8);
+		static_assert(offsetof(VirtualMachine, readableStringTable) == 0x94F0);
+		static_assert(offsetof(VirtualMachine, writeableTypeTable) == 0x9508);
+		static_assert(offsetof(VirtualMachine, readableTypeTable) == 0x9510);
+		// End of the vanilla part, and the first new member starts right there (nothing inserted before it)
+		static_assert(offsetof(VirtualMachine, readableTypeTable) + sizeof(ReadableTypeTable) == 0x9518);
+		static_assert(offsetof(VirtualMachine, taskletManager) == 0x9518);
+	}
 }
 
 inline RE::BSScript::IVMDebugInterface::~IVMDebugInterface() = default;
