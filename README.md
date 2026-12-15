@@ -109,3 +109,7 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     arrays stop after a single erase when it happens at the starting position, so a backlog drains at about one entry per frame and the
     rest of the cleanup budget goes unused (the bug the GC Bug Fix mod patches). The engine examines every entry that was present at the
     start of the sweep exactly once, within the same time budget. See the [engine README](src/engine/README.md#round-robin-cleanup).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format, the rules for keeping `engine` and `reference` in sync, and how to document a change.
