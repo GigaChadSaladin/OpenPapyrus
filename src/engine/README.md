@@ -452,3 +452,29 @@ which subtly breaks them.
   and the hook target are fixed VR offsets.
 - Not exercised in a run yet.
 
+
+### Round-robin cleanup
+
+Code: `RoundRobinCleanup` (anonymous namespace), used by `ProcessObjectCleanup` and `ProcessArrayCleanup`, in
+[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** each `Update` sweeps `objectsAwaitingCleanup` and `arrays` round robin (5% of the budget each), starting at a saved
+cursor and erasing every entry whose predicate accepts it. The cursor only advances when an entry is *kept*, and the sweep ends when
+the cursor is back at the saved cursor. After an erase at the starting position the cursor still equals the saved one, so the sweep
+stops after that single erase and the rest of the budget goes unused. A long list therefore drains at one entry per `Update` while
+entries keep piling up behind the cursor. This is the same bug the GC Bug Fix mod patches.
+
+**Engine:** the sweep counts the entries still to examine instead of comparing against the saved cursor. It starts with the list's
+size, and every step examines the entry at the cursor exactly once: an erased entry shifts the next one into the cursor (examined next,
+nothing skipped), a kept entry advances the cursor, and the cursor wraps at the end. The sweep stops when every entry that was present
+at the start has been examined, when the list becomes empty, or when the time budget runs out (unchanged; a budget of 0 or less is
+unlimited). The cursor is saved for the next call as before.
+
+**Why:** a sweep that stops after one erase can not keep up when more than one entry per frame becomes garbage (the engine's own
+per-frame cleanup had re-created the vanilla bug). Because the saved cursor is no longer compared, an erase before it (which shifts it)
+or at the end of the list (which clamps it) cannot end the sweep early either.
+
+**Limits:** `arrays` is normally empty in the engine (see the array registry row in
+[`docs/OriginalEngineFindings.md`](../../docs/OriginalEngineFindings.md)), so in practice only the object sweep benefits. A sweep now
+erases as many entries as the budget allows in one go, so a frame that had a long backlog spends its full 5% on cleanup instead of
+almost nothing. The `reference` implementation keeps the vanilla loop.
