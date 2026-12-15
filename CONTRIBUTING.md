@@ -97,6 +97,13 @@ Mark every diverging change in `engine` with a comment in this format:
 */
 ```
 
+For any significant divergences, where a lot of logic is expected to run in specific places, consider splitting out
+a separate class first for that logic. 
+
+As `engine` continues to diverge from `reference`, it is important to keep the
+differences in the files directly to a minimal, only what is needed to achieve the diverging logic with anything that
+can run in a separate class/function, split into a separate class/function.
+
 A divergence is also documented in two more places. A pull request that adds or changes one should touch both:
 
 1. The **Improvements/Changes** section of [`src/engine/README.md`](src/engine/README.md)
