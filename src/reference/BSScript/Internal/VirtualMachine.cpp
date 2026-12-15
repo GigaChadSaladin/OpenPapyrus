@@ -207,6 +207,47 @@ namespace
 			a_object.remainingPropsToInit -= 1;
 		}
 	}
+
+	// Helper method to enforce pinned copy. An object releasing, in theory, could cascade into modifying `attachedScripts`, but this is not
+	// confirmed and requires RE of the handle policy.
+	void ReleaseAttachedScriptsNoLock(BSTHashMap<VMHandle, BSTSmallSharedArray<Internal::AttachedScript>>& a_attachedScripts, VMHandle a_handle, bool a_onlyDiskLoaded)
+	{
+		auto it = a_attachedScripts.find(a_handle);
+		if (it == a_attachedScripts.end()) {
+			return;
+		}
+
+		// Deliberate copy, *not* a reference!
+		const auto pinnedScripts = it->second;
+
+		for (auto& script : pinnedScripts) {
+			if (script.get() != nullptr && (!a_onlyDiskLoaded || script.DiskLoaded())) {
+				script->ReleaseProperties();
+			}
+		}
+
+		// Re-check the live scripts. If the theory is true, it could be changed by the copy erasing
+		it = a_attachedScripts.find(a_handle);  // the release may have changed the map
+		if (it == a_attachedScripts.end()) return;
+
+		if (!a_onlyDiskLoaded) {
+			// Pinned released everything already, no need to loop
+			a_attachedScripts.erase(it); return;
+		}
+
+		auto& live = it->second;
+		for (const auto& released : pinnedScripts) {
+			if (!released.DiskLoaded()) continue;
+
+			for (auto& entry : live) {
+				if (entry.get() == released.get()) {
+					live.erase(&entry);
+					break;
+				}
+			}
+		}
+		if (live.empty()) a_attachedScripts.erase(it);
+	}
 }
 
 namespace
@@ -908,18 +949,10 @@ namespace Source::BSScript::Internal
 		BSSpinLockGuard guard(attachedScriptsLock);
 
 		// First, discard a_to's stale contents
-		auto it = attachedScripts.find(a_to);
-		if (it != attachedScripts.end()) {
-			for (auto& script : it->second) {
-				if (script.get() != nullptr) {
-					script->ReleaseProperties();
-				}
-			}
-			attachedScripts.erase(it);
-		}
+		ReleaseAttachedScriptsNoLock(attachedScripts, a_to, false);
 
 		// Second, extract a_from's scripts and move each handle
-		it = attachedScripts.find(a_from);
+		auto it = attachedScripts.find(a_from);
 		if (it != attachedScripts.end()) {
 			auto attachedScriptsToMove = std::move(it->second);
 			for (auto& script : attachedScriptsToMove) {
@@ -1510,18 +1543,8 @@ namespace Source::BSScript::Internal
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk18);
 		BSSpinLockGuard  scriptGuard(attachedScriptsLock);
-		const auto&      scripts = attachedScripts.find(a_handle);
-		if (scripts == attachedScripts.end()) {
-			return;
-		}
 
-		for (auto& object : scripts->second) {
-			if (object.get() != nullptr) {
-				object->ReleaseProperties();
-			}
-		}
-
-		attachedScripts.erase(scripts);
+		ReleaseAttachedScriptsNoLock(attachedScripts, a_handle, false);
 	}
 
 	void VirtualMachine::RemoveAllDiskLoadedBoundObjects(const VMHandle a_handle)
@@ -1534,22 +1557,7 @@ namespace Source::BSScript::Internal
 
 		TLSTaskFlagGuard taskGuard(TLSTaskFlagGuard::unk18);
 
-		auto& attachedScriptsArray = scripts->second;
-
-		for (auto script = attachedScriptsArray.begin(); script != attachedScriptsArray.end();) {
-			if (script->DiskLoaded()) {
-				if (auto* object = script->get()) {
-					object->ReleaseProperties();
-				}
-				script = attachedScriptsArray.erase(script);
-			} else {
-				++script;
-			}
-		}
-
-		if (attachedScriptsArray.empty()) {
-			attachedScripts.erase(scripts);
-		}
+		ReleaseAttachedScriptsNoLock(attachedScripts, a_handle, true);
 	}
 
 	void VirtualMachine::HandleCObjectDeletion(const VMHandle a_handle)
@@ -1875,17 +1883,20 @@ namespace Source::BSScript::Internal
 
 		{
 			BSSpinLockGuard guard(attachedScriptsLock);
-			for (auto& [handle, scripts] : attachedScripts) {
-				for (auto& script : scripts) {
-					if (script.get() != nullptr) {
-						script->ReleaseProperties();
-					}
-				}
-				scripts.clear();
+			std::vector<VMHandle> handles;
+			for (auto& [handle, _] : attachedScripts) {
+				handles.push_back(handle);
 			}
+			for (const auto& handle : handles) {
+				ReleaseAttachedScriptsNoLock(attachedScripts, handle, false);
+			}
+
 			attachedScripts.clear();
 
-			for (const auto& object : objectsAwaitingCleanup) {
+			// In theory, a released object could append more objects to the awaiting cleanup
+			// so we must iterate manually assuming the size and iterator could change at any step
+			for (std::uint32_t i = 0; i < objectsAwaitingCleanup.size(); i++) {
+				const BSTSmartPointer<Object> object = objectsAwaitingCleanup[i];
 				if (object != nullptr) {
 					object->ReleaseProperties();
 				}
@@ -1902,11 +1913,16 @@ namespace Source::BSScript::Internal
 
 		{
 			BSSpinLockGuard guard(arraysLock);
-			for (auto& array : arrays) {
+			// Vanilla iterates by raw index to safely re-check size/pointer each step
+			// From current RE knowledge and engine source code, arrays should
+			// not be modified as a result of freeing variables here (only `ProcessArrayCleanup` is known to erase in arrays)
+			// Just in case, we will also safely re-check
+			for (std::uint32_t i = 0; i < arrays.size(); i++) {
+				const auto array = arrays[i];
 				if (array != nullptr) {
 					// TODO: Should this be built into the array?
 					for (auto& var : *array) {
-						var = Variable();
+						var = Variable(var.GetType());
 					}
 				}
 			}
