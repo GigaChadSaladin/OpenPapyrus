@@ -3,6 +3,7 @@
 #include "VirtualMachine.h"
 #include "engine/TLSTaskFlagGuard.h"
 #include "engine/BSScript/Util.h"
+#include "compat/ScriptCrashContext.h"
 
 #include <optional>
 
@@ -229,6 +230,10 @@ namespace Engine::BSScript::Internal
 		// Holding both to prevent UAF just in case
 		const auto heldStack = BSTSmartPointer(stack);
 		const auto heldTasklet = BSTSmartPointer(this);
+
+		// DIVERGENCE (jjamppong compat v1.3): record the stack this thread runs, for the crash context (compat/ScriptCrashContext.h). Crash Logger
+		// cannot see this tasklet (its RTTI is ours, not the game's). heldStack keeps the stack alive for the whole slice
+		const compat::crashctx::ScriptScope scriptScope(heldStack.get(), compat::crashctx::ScopeKind::kTasklet);
 
 		BSBitReader instructionReader{nullptr, 0};
 
@@ -1906,7 +1911,13 @@ namespace Engine::BSScript::Internal
 		if (!top || !top->instructionsValid)
 			return;
 
-		// TODO: Check if `owningFunction` should always be ScriptFunction. Likely not depending on other RE findings
+		// COMPAT NOTE (jjamppong compat v1, case 190 patch C): `owningFunction` is not always this engine's ScriptFunction, and that is fine here.
+		// - Save load (vanilla StackFrame load, AE 104478) keeps the function rebuilt from the save (vanilla ScriptFunction, AE vtable 252888, ctor 105450)
+		//   when the live function is missing or differs from the saved one (signature or CRC32 of the packed bytecode, AE 104513 / 104554).
+		//   105450 writes the same 0x80 layout as ScriptFunction.h (+0x48 PackedInstructionStream), and the bytecode is packed by the game in the same
+		//   bit format this tasklet decodes, so the members read below are valid for it.
+		// - A frame whose function is native can also reach here (frame load sets `instructionsValid` for every frame). The game's own SetupFromStack
+		//   (AE 105221) does exactly the same: it reads `owningFunction + 0x48` with no type check. This port matches it, so nothing is added here
 		const auto topOwningFunction = reinterpret_cast<ScriptFunction*>(top->owningFunction.get());
 
 		if (topOwningFunction != nullptr && topOwningFunction->instructions.instructions != nullptr) {

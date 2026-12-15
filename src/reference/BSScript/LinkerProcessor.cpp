@@ -146,7 +146,14 @@ namespace
 			const auto index = static_cast<std::uint32_t>(bitIndex);
 
 			while (userFlagNamesByBitIndex.size() <= index) {
-				userFlagNamesByBitIndex.emplace_back();
+				// DIVERGENCE (jjamppong compat v1.3): fill a gap in the user-flag table with the pooled "" exactly like vanilla
+				// CopyFromLinkedType (SkyrimSE 1.6.1170 0x141427A4A: static pooled "" from 0x1401798E0, copied into each gap slot).
+				// A default BSFixedString is NULL, and the engine's TestUserFlag (0x14142A830) runs _stricmp(slot, "conditional") on
+				// every slot with no NULL check, so a Conditional script whose flag table has a gap (e.g. conditional=1 but no
+				// hidden=0, as Caprica/CI compilers can emit) crashed with c0000409 on any GetVMQuestVariable/GetVMScriptVariable
+				// condition (upstream Nexus CTD report, case 190 bug 6). The cast picks the const char* constructor, which pools ""
+				// through the game; the string_view constructor would skip empty strings and leave the slot NULL again.
+				userFlagNamesByBitIndex.emplace_back(static_cast<const char*>(""));
 			}
 
 			userFlagNamesByBitIndex[index] = flagName;
@@ -375,6 +382,11 @@ namespace
 				}
 			}
 
+			// DIVERGENCE (jjamppong compat v1.3): keep every write to the type's data blob above ordered before the linkedValid
+			// store below (hardening: the readers have no acquire, so this is not a full happens-before). linkedValid is a bit
+			// field (no atomic store possible): in practice this stops the compiler from sinking blob writes below the store, and
+			// x86 TSO already keeps the hardware store order.
+			std::atomic_thread_fence(std::memory_order_release);
 			if (!a_linkedType.valid) {
 				a_this->linkedValid = RE::BSScript::ObjectTypeInfo::LinkValidState::kLinkedInvalid;
 			} else {

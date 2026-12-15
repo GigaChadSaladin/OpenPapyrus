@@ -1,5 +1,7 @@
 set(sources ${sources}
 	src/PCH.cpp
+	src/compat/PtngGameFixes.cpp
+	src/compat/ScriptCrashContext.cpp
 	src/engine/BSScript/Internal/CodeTasklet.cpp
 	src/engine/BSScript/Internal/NativeFunctionStub.cpp
 	src/engine/BSScript/Internal/RawFuncCallQuery.cpp

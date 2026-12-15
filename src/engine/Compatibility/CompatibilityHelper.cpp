@@ -1,14 +1,19 @@
 #include "CompatibilityHelper.h"
+#include <unordered_map>
 
 #undef GetObject
 
 using namespace RE;
 
+// jjamppong compat v1.3: ported from upstream 1.1.0 (4d21f90). Fork changes are marked DIVERGENCE (jjamppong compat v1.3)
 namespace
 {
 	std::vector<std::pair<BSFixedString, BSFixedString>>& GetPollingFunctions()
 	{
 		// These functions are known to be used for polling after calling starting logic
+		// DIVERGENCE (jjamppong compat v1.3): the only copy of this list in the fork. It is the same 8 readers as Open Papyrus 1.0.2's
+		// `pollingFunctions` (VirtualMachine.cpp, removed), so the union of both lists is this list. 1.0.2 matched with _stricmp; the
+		// BSFixedString compare below is the same, the game's string pool is case-insensitive (equal-ignoring-case strings share one entry)
 		static std::vector<std::pair<BSFixedString, BSFixedString>> pollingFunctions{
 			{ "UI", "IsMenuOpen" },                              // Polling for opening menu
 			{ "Utility", "IsInMenuMode" },                       // Polling for opening menu (OpenInventory, ShowBarterMenu, Activate on a container)
@@ -17,7 +22,15 @@ namespace
 			{ "ObjectReference", "GetAnimationVariableInt" },    // Same as the Bool variant
 			{ "ObjectReference", "GetAnimationVariableFloat" },  // Same as the Bool variant
 			{ "ObjectReference", "GetOpenState" },               // Polling for a door to start moving after Activate
-			{ "Scene", "IsPlaying" }                             // Polling for a scene to start after Scene.Start
+			{ "Scene", "IsPlaying" },                            // Polling for a scene to start after Scene.Start
+			// DIVERGENCE (jjamppong compat v1.3): two readers that the modpack's scripts poll in loops with no Wait or other paced call, so each
+			// iteration took one frame in vanilla (neither is tasklet-callable there). Fast, such a loop runs all its iterations inside one update window
+			// (case 190, work/c190/improve/polling/busy_poll_scan.py over 48,780 scripts):
+			// - USSEP FXWitchlightAttachSCRIPT.OnEffectStart (up to 50 checks) and SprigganSwarmActorSCRIPT.OnEffectStart (Script Optimizations and
+			//   Fixes, up to 10) give up before the 3D loads and never play their attach effect; USSEP MannequinActivatorSCRIPT.ResetPosition spins
+			// - Immersive Interactions AR_QuestScript.fFriend / OnControlUp spin, unbounded, while the follower is doing a favor
+			{ "ObjectReference", "Is3DLoaded" },  // Polling for 3D to load after an effect starts or after MoveTo
+			{ "Actor", "IsDoingFavor" }           // Polling for a follower's favor (command) mode to end
 		};
 
 		return pollingFunctions;
@@ -53,10 +66,52 @@ namespace
 
 		return functions;
 	}
+
+	// DIVERGENCE (jjamppong compat v1.3): which of the helper's lists a function is on, remembered per function and per thread (same reasoning
+	// as GetCallPacing's cache in VirtualMachine.cpp: the lists are static and a native's names never change). Upstream compares the names
+	// against every list entry on every call
+	struct FunctionTraits
+	{
+		const char* className;
+		const char* functionName;
+		bool        polling;
+		bool        miscellaneousDelay;
+		bool        timeSensitive;
+	};
+
+	const FunctionTraits& GetTraits(const RE::BSScript::IFunction* a_function)
+	{
+		thread_local std::unordered_map<const RE::BSScript::IFunction*, FunctionTraits> cache;
+
+		const auto& className = a_function->GetObjectTypeName();
+		const auto& fnName = a_function->GetName();
+		if (const auto it = cache.find(a_function); it != cache.end() && it->second.className == className.c_str() && it->second.functionName == fnName.c_str()) {
+			return it->second;
+		}
+
+		const auto onList = [&](const std::vector<std::pair<BSFixedString, BSFixedString>>& a_list) {
+			return std::ranges::any_of(a_list, [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
+				return a_pair.first == className && a_pair.second == fnName;
+			});
+		};
+		const FunctionTraits traits{ className.c_str(), fnName.c_str(), onList(GetPollingFunctions()), onList(GetMiscellaneousDelayFunctions()),
+			onList(GetTimeSensitiveFunctions()) };
+		return cache.insert_or_assign(a_function, traits).first->second;
+	}
 }
 
 namespace Engine
 {
+	bool CompatibilityHelper::IsPollingFunction(const IFunction* a_function)
+	{
+		// DIVERGENCE (jjamppong compat v1.3): upstream's inline check from IsBlockedForUpdateWindow, made public for GetCallPacing
+		if (!a_function->GetIsNative()) {
+			return false;
+		}
+
+		return GetTraits(a_function).polling;
+	}
+
 	bool CompatibilityHelper::IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack) const
 	{
 		if (!a_function->GetIsNative()) {
@@ -64,20 +119,17 @@ namespace Engine
 			return false;
 		}
 
-		const auto& className = a_function->GetObjectTypeName();
-		const auto& fnName = a_function->GetName();
+		const FunctionTraits& traits = GetTraits(a_function);
 
-		const bool isPollingFunction = std::ranges::any_of(GetPollingFunctions(), [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
-			return a_pair.first == className && a_pair.second == fnName;
-		});
+		// DIVERGENCE (jjamppong compat v1.3): same check as upstream, through the shared IsPollingFunction. In this fork a reader never gets
+		// here (GetCallPacing defers it before the hand-over), so this is a second line only
+		const bool isPollingFunction = traits.polling;
 
 		if (isPollingFunction) {
 			return true;
 		}
 
-		const bool isMiscellaneousDelayFunction = std::ranges::any_of(GetMiscellaneousDelayFunctions(), [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
-			return a_pair.first == className && a_pair.second == fnName;
-		});
+		const bool isMiscellaneousDelayFunction = traits.miscellaneousDelay;
 
 		if (isMiscellaneousDelayFunction) {
 			return true;
@@ -88,9 +140,7 @@ namespace Engine
 			return false;
 		}
 
-		const bool isSensitiveFunction = std::ranges::any_of(GetTimeSensitiveFunctions(), [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
-			return a_pair.first == className && a_pair.second == fnName;
-		});
+		const bool isSensitiveFunction = traits.timeSensitive;
 
 		if (isSensitiveFunction) {
 			const auto selfObject = a_stack->top->self.GetObject();
@@ -99,6 +149,7 @@ namespace Engine
 				return false;
 			}
 
+			BSSpinLockGuard guard(sensitiveObjectsLock);  // DIVERGENCE (jjamppong compat v1.3), see the header
 			if (sensitiveObjectsCalled.contains(selfObject->GetHandle())) {
 				// A sensitive function already ran on the object this update, delay the others to the next update
 				return true;
@@ -115,31 +166,27 @@ namespace Engine
 			return;
 		}
 
-		const auto& className = a_function->GetObjectTypeName();
-		const auto& fnName = a_function->GetName();
-
-		const bool isSensitiveFunction = std::ranges::any_of(GetTimeSensitiveFunctions(), [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
-			return a_pair.first == className && a_pair.second == fnName;
-		});
-
-		if (!isSensitiveFunction) {
+		if (!GetTraits(a_function).timeSensitive) {
 			return;
 		}
 
 		const auto object = a_stack->top->self.GetObject();
 
 		if (object != nullptr) {
+			BSSpinLockGuard guard(sensitiveObjectsLock);  // DIVERGENCE (jjamppong compat v1.3), see the header
 			sensitiveObjectsCalled.insert(object->GetHandle());
 		}
 	}
 
 	void CompatibilityHelper::MarkUpdateStart()
 	{
+		BSSpinLockGuard guard(sensitiveObjectsLock);  // DIVERGENCE (jjamppong compat v1.3), see the header
 		sensitiveObjectsCalled.clear();
 	}
 
 	void CompatibilityHelper::MarkUpdateEnd()
 	{
+		BSSpinLockGuard guard(sensitiveObjectsLock);  // DIVERGENCE (jjamppong compat v1.3), see the header
 		sensitiveObjectsCalled.clear();
 	}
 }

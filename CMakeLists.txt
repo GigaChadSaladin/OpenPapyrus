@@ -132,6 +132,12 @@ target_compile_definitions(
 		_UNICODE
 )
 
+# DIVERGENCE (jjamppong compat v1.3): test build only. Registers natives that crash on purpose (src/compat/ScriptCrashContext.h). Never ship it ON
+option(JJ_TEST_CRASH "Register the OpenPapyrusJJTest crash-test natives (test builds only)" OFF)
+if (JJ_TEST_CRASH)
+	target_compile_definitions(${PROJECT_NAME} PRIVATE JJ_TEST_CRASH)
+endif ()
+
 target_include_directories(
 	${PROJECT_NAME}
 	PRIVATE

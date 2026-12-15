@@ -2,6 +2,8 @@
 
 #include <unordered_set>
 
+// jjamppong compat v1.3: ported from upstream 1.1.0 (4d21f90 "add CompatibilityHelper for bad native function timings"). Fork changes are marked
+// DIVERGENCE (jjamppong compat v1.3); everything else is upstream's code. How it fits the fork's PT NG pacing: see src/engine/Compatibility/README.md
 namespace Engine
 {
 	using namespace RE;
@@ -31,6 +33,14 @@ namespace Engine
 		 */
 		void NoteFunctionCall(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack);
 
+		/**
+		 * DIVERGENCE (jjamppong compat v1.3): the polling reader list is shared with the fork's PT NG pacing (GetCallPacing in
+		 * VirtualMachine.cpp), which replaced Open Papyrus 1.0.2's IsUsedForPolling. Keeping the one list here means a reader added for
+		 * either path is paced by both
+		 * @param a_function function to check
+		 * @return true if the function is a native polling reader (UI.IsMenuOpen, Utility.IsInMenuMode, ...)
+		 */
+		[[nodiscard]] static bool IsPollingFunction(const IFunction* a_function);
 
 		void MarkUpdateStart();
 
@@ -40,5 +50,9 @@ namespace Engine
 		// List of objects called in a given update pass, by handle.
 		// Sensitive functions called to different handles are valid, but calls to the same object that are sensitive must delay
 		std::unordered_set<VMHandle> sensitiveObjectsCalled{};
+		// DIVERGENCE (jjamppong compat v1.3): guards `sensitiveObjectsCalled`. NoteFunctionCall runs for every non-tasklet AttemptFunctionCall,
+		// and in this fork that is not only the update thread (ReturnFromLatent -> OnObjectFree(false) -> AttemptStackResume(false) runs on the
+		// thread that completes the latent call, see the ClaimVanillaPacedCall comment in VirtualMachine.cpp). Leaf lock: nothing is called while held
+		mutable BSSpinLock sensitiveObjectsLock;
 	};
 }

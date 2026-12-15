@@ -208,6 +208,8 @@ namespace
 		}
 	}
 
+	// jjamppong compat v1.3: ported unchanged from upstream 1.1.0 (3353d56 "pin copy of scripts, objects, arrays when erasing"),
+	// used by MoveBoundObjects, RemoveAllBoundObjects, RemoveAllDiskLoadedBoundObjects and DropAllRunningData
 	// Helper method to enforce pinned copy. An object releasing, in theory, could cascade into modifying `attachedScripts`, but this is not
 	// confirmed and requires RE of the handle policy.
 	void ReleaseAttachedScriptsNoLock(BSTHashMap<VMHandle, BSTSmallSharedArray<Internal::AttachedScript>>& a_attachedScripts, VMHandle a_handle, bool a_onlyDiskLoaded)

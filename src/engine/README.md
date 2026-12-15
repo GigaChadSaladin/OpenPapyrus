@@ -281,6 +281,15 @@ delayed at most once. With the window closed the call takes the queue path, whic
 | Polling readers | `UI.IsMenuOpen`, `Utility.IsInMenuMode`, `ObjectReference.IsInDialogueWithPlayer`, `GetAnimationVariableBool`, `GetAnimationVariableInt`, `GetAnimationVariableFloat`, `ObjectReference.GetOpenState`, `Scene.IsPlaying` | Polled after `UI.OpenCustomMenu`, `Actor.OpenInventory`, `ShowBarterMenu`, `Activate`, `DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent` or `Scene.Start`. The loop must not see the state before the game starts it. Broke The Book of Origins (`UI.OpenCustomMenu` then `While UI.IsMenuOpen`) |
 | Animation event responses | `Debug.SendAnimationEvent` | `SendEvent` queues an `OnAnimationEvent` handler, so it starts in the `Update` after the game fired the event. In vanilla each of its natives then runs a frame apart. In the engine a handler that sends an input event straight away does it in the handler's first `Update`. The attack buffer closes at `AttackWinEnd`, and an `attackStart` sent that early is dropped (second swing 0/4, vanilla 4/4) |
 | Pairs on one object | `Actor.RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll` | Per object and `Update`, only the first of these runs; the others wait for the next `Update` (below) |
+| Reader | Polled after |
+|---|---|
+| `UI.IsMenuOpen`, `Utility.IsInMenuMode` | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `Actor.ShowBarterMenu`, `ObjectReference.Activate` on a container or crafting station |
+| `ObjectReference.IsInDialogueWithPlayer` | `ObjectReference.Activate` on an actor |
+| `ObjectReference.GetAnimationVariableBool`, `GetAnimationVariableInt`, `GetAnimationVariableFloat` | `Actor.DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent` |
+| `ObjectReference.GetOpenState` | `ObjectReference.Activate` on a door |
+| `Scene.IsPlaying` | `Scene.Start` |
+| `ObjectReference.Is3DLoaded` (jjamppong compat v1.3) | an effect starting on an actor, `ObjectReference.MoveTo`. Polled with no `Wait` (USSEP `FXWitchlightAttachSCRIPT`, `MannequinActivatorSCRIPT`; `SprigganSwarmActorSCRIPT`) |
+| `Actor.IsDoingFavor` (jjamppong compat v1.3) | a follower favor command. Polled with no `Wait` (Immersive Interactions `AR_QuestScript`) |
 
 **Pairs on one object.** `CompatibilityHelper` keeps the handles of the objects a listed native already ran on during this `Update` (`NoteFunctionCall`, update thread only, cleared by
 `MarkUpdateStart` and `MarkUpdateEnd`). Any other listed native on the same handle is delayed to the next `Update`. The key is the form handle, not the `Object`, since a form can have
@@ -304,6 +313,13 @@ Measured with a custom unit test script (one run each, 3 samples per cell; "back
 | `EquipItem`, `UnequipItem` | 0/3 | 1/3 | 2/3 (flaky) |
 | `EquipItem`, `UnequipAll` | 0/3 | 2/3 | 2/3 (flaky) |
 
+
+**jjamppong compat fork (v1.3):** the fork keeps its Papyrus Tweaks NG pacing (`GetCallPacing`, `VanillaPacing.h`) in front of this helper.
+A tasklet worker defers a PT NG paced native (and every polling reader, listed only in `CompatibilityHelper.cpp` and asked through
+`CompatibilityHelper::IsPollingFunction`) to the next `Update` before it could be handed over, so only the natives PT NG lets through reach
+`IsBlockedForUpdateWindow`. Nothing is delayed twice. In the fork `NoteFunctionCall` is not update-thread only: a non-tasklet
+`AttemptFunctionCall` can also run on the thread that completes a latent call (`ReturnFromLatent`), so the noted set has its own lock.
+Details in the [Compatibility README](Compatibility/README.md#jjamppong-compat-fork-v13).
 
 **Limits:**
 - A delayed call runs at least one `Update` later. It can run later: the sweep takes at most 25 stacks per `Update` and shares its list with other `kOther` parks. Later is acceptable for all three families.
@@ -476,24 +492,3 @@ which subtly breaks them.
   and the hook target are fixed VR offsets.
 - Not exercised in a run yet.
 
-
-### Round-robin cleanup
-
-Code: `RoundRobinCleanup` (anonymous namespace), used by `ProcessObjectCleanup` and `ProcessArrayCleanup`, in
-[`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
-
-**Vanilla:** each `Update` sweeps `objectsAwaitingCleanup` and `arrays` round robin (5% of the budget each), starting at a saved
-cursor and erasing every entry whose predicate accepts it. The cursor only advances when an entry is *kept*, and the sweep ends when
-the cursor is back at the saved cursor. After an erase at the starting position the cursor still equals the saved one, so the sweep
-stops after that single erase and the rest of the budget goes unused. A long list therefore drains at one entry per `Update` while
-entries keep piling up behind the cursor. This is the same bug the GC Bug Fix mod patches.
-
-**Engine:** the sweep counts the entries still to examine instead of comparing against the saved cursor. It starts with the list's
-size, and every step examines the entry at the cursor exactly once: an erased entry shifts the next one into the cursor (examined next,
-nothing skipped), a kept entry advances the cursor, and the cursor wraps at the end. The sweep stops when every entry that was present
-at the start has been examined, when the list becomes empty, or when the time budget runs out (unchanged; a budget of 0 or less is
-unlimited). The cursor is saved for the next call as before.
-
-**Why:** a sweep that stops after one erase can not keep up when more than one entry per frame becomes garbage (the engine's own
-per-frame cleanup had re-created the vanilla bug). Because the saved cursor is no longer compared, an erase before it (which shifts it)
-or at the end of the list (which clamps it) cannot end the sweep early either.

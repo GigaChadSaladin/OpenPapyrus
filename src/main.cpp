@@ -1,13 +1,17 @@
 #include "Version.h"
+#include "compat/PtngGameFixes.h"
+#include "compat/ScriptCrashContext.h"
 #include "hook/hooks.h"
 #include "script/native/Papyrus.h"
 
 void MessageHandler(SKSE::MessagingInterface::Message* a_message)
 {
 	switch (a_message->type) {
+	case SKSE::MessagingInterface::kPostLoad:
+		compat::ptng::OnPostLoad();  // jjamppong compat: warn if PapyrusTweaks.dll is still installed
+		break;
 	case SKSE::MessagingInterface::kPreLoadGame:
 	case SKSE::MessagingInterface::kNewGame:
-	case SKSE::MessagingInterface::kPostLoad:
 	case SKSE::MessagingInterface::kPostLoadGame:
 	case SKSE::MessagingInterface::kPostPostLoad:
 	default:
@@ -39,7 +43,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		.log = true,
 		.logLevel = logLevel,
 		.trampoline = true,
-		.trampolineSize = 0x50 // TODO: Proper hooks setup
+		.trampolineSize = 0x50 + compat::ptng::kTrampolineBytes // TODO: Proper hooks setup. jjamppong compat: + PT NG game-side fixes
 	};
 	SKSE::Init(a_skse, initInfo);
 
@@ -57,12 +61,15 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 #endif
 
 	logger::info("DLL initialized");
+	logger::info("{} {} + jjamppong compat v1.3", Project::NAME, Project::Version::NAME);
 	// TODO: Proper hooks setup
 	hook::VirtualMachineCtorHook::Install();
 	hook::SkyrimVMCtorHook::Install();
 #ifdef ENABLE_SKYRIM_VR
 	hook::ReturnToMainMenuHook::Install();
 #endif
+	compat::ptng::Install();  // jjamppong compat: game-side fixes ported from Papyrus Tweaks NG 4.1.1
+	compat::crashctx::Install();  // jjamppong compat v1.3: Papyrus stack of a crashing thread -> OpenPapyrus_LastScript.log
 
 
 	auto messaging = SKSE::GetMessagingInterface();

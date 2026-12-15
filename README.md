@@ -104,8 +104,3 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     (`ARRAY_GETELEMENT`, `ARRAY_FINDELEMENT`) do take the lock, so a store on one thread could be read half-written on another.
     The engine locks the array that contains the element, so stores and reads use the same lock. See the
     [engine README](src/engine/README.md#array-element-stores).
-\n
-- **Round-robin cleanup keeps going after an erase.** In vanilla, the per-frame sweeps that release detached objects and unreferenced
-    arrays stop after a single erase when it happens at the starting position, so a backlog drains at about one entry per frame and the
-    rest of the cleanup budget goes unused (the bug the GC Bug Fix mod patches). The engine examines every entry that was present at the
-    start of the sweep exactly once, within the same time budget. See the [engine README](src/engine/README.md#round-robin-cleanup).

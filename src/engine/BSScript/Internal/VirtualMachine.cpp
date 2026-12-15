@@ -5,11 +5,14 @@
 
 #include "RE/N/NativeFunctionBase.h"
 #include "RawFuncCallQuery.h"
+#include "FastReadAllowlist.h"
+#include "VanillaPacing.h"
 #include "engine/BSScript/LinkerProcessor.h"
 #include "engine/BSScript/Util.h"
 #include "engine/Stack/Memory/SlabMemoryPagePolicy.h"
 #include "engine/TLSTaskFlagGuard.h"
 #include "engine/VRPlayroom.h"
+#include "compat/ScriptCrashContext.h"
 
 #include "SKSE/Impl/Util.h"
 
@@ -33,7 +36,7 @@ namespace
 		}
 
 		auto cur = a_cursor;
-		// DIVERGENCE: vanilla only advanced `cur` when nothing was erased, and ended the pass when `cur` came back to the saved cursor.
+		// DIVERGENCE (jjamppong compat v1.2, = upstream PR #1 rev 2): vanilla only advanced `cur` when nothing was erased, and ended the pass when `cur` came back to the saved cursor.
 		// After an erase at the starting cursor `cur == a_cursor` still held, so the pass stopped after a single release and the rest of
 		// the cleanup budget went unused (the bug GC Bug Fix patches in ProcessArrayCleanup/ProcessObjectCleanup).
 		// Count the elements still to examine in this lap instead: an erase shifts the next element into `cur` (examined next, nothing
@@ -257,6 +260,108 @@ namespace
 		return false;
 	}
 
+	// DIVERGENCE (jjamppong compat v1): Papyrus Tweaks NG 4.1.1 default exclusions, restored in full (see VanillaPacing.h).
+	// PT NG's own comment on them (Settings.cpp:117): "a lot of modifying functions like `EquipItem` do not work properly if executed more than once in
+	// a single frame". Open Papyrus 1.0.2 dropped the list, so every native PT NG kept at vanilla speed ran faster than ever before in this modpack.
+	// kVanilla (v1.2 and earlier: true) = keep the vanilla pace: at most one such call per stack per Update, like vanilla and PT NG's excluded path (QueueFunctionCall, AE 104848).
+	// AttemptFunctionCall enforces it in two places: a tasklet worker never hands such a native to the update window (DeferFunctionCall, the same
+	// place PT NG's hook ran, AE 104853+0x61D), and the update thread defers it while the window is open if the stack already ran one in this Update
+	// (ClaimVanillaPacedCall, review fix: covers calls that reach the update thread through the lock-wait / init-wait queue or a resume).
+	// Rule order = PT NG callableFromTaskletCheckIntercept (ExperimentalHooks.h:22-61), plus Open Papyrus' own polling readers in front.
+	// DIVERGENCE (jjamppong compat v1.3): natives this lets through to the update window get upstream 1.1.0's CompatibilityHelper check in
+	// ServeUpdateRequests (e.g. time-sensitive Actor natives or Debug.SendAnimationEvent if registered tasklet-callable, which PT NG rule 1 skips)
+	// DIVERGENCE (jjamppong compat v1.3): tri-state instead of bool. kVanilla = the old true; kFastReadCapped = a class-excluded native let through
+	// by FastReadAllowlist.h, which runs fast only up to kMaxFastReadCallsPerStackPerUpdate calls per stack per Update (ClaimFastReadCall)
+	enum class CallPacing : std::uint8_t
+	{
+		kFast,           // Open Papyrus speed, no limit
+		kVanilla,        // at most one call per stack per Update
+		kFastReadCapped  // Open Papyrus speed up to the per-stack cap, then like kVanilla for the rest of the Update
+	};
+
+	CallPacing ComputeCallPacing(const BSTSmartPointer<IFunction>& a_function)
+	{
+		// Natives only. Same result as PT NG (a script function is always tasklet-callable, so PT NG's hook never saw one), but explicit because
+		// the update-thread check now evaluates this for every call the update thread makes
+		if (!a_function->GetIsNative()) {
+			return CallPacing::kFast;
+		}
+
+		// Open Papyrus 1.0.2's 8 polling readers keep their frame as before (3 of them, GetOpenState, IsInDialogueWithPlayer and Scene.IsPlaying,
+		// are not in PT NG's lists; the union is kept so nothing that 1.0.2 kept slow gets faster). Checked before PT NG's tasklet-callable rule,
+		// so a poller is paced even if it is tasklet-callable (PT NG would have let such a function run at once; Open Papyrus 1.0.2 did not)
+		// DIVERGENCE (jjamppong compat v1.3): upstream 1.1.0 moved this list into CompatibilityHelper and removed IsUsedForPolling. The fork does
+		// the same and asks the helper, so the list exists once (8 upstream readers + Is3DLoaded, IsDoingFavor). Deferring the readers here means they never reach the helper's
+		// update window check (ServeUpdateRequests), so they are not delayed twice
+		if (::Engine::CompatibilityHelper::IsPollingFunction(a_function.get())) {
+			return CallPacing::kVanilla;
+		}
+
+		// PT NG 1: tasklet-callable functions were never excluded (vanilla ran them inline on the tasklet). Open Papyrus still hands
+		// tasklet-callable natives to the update window (it treats every native as non-tasklet), which stays as is
+		if (a_function->CanBeCalledFromTasklets()) {
+			return CallPacing::kFast;
+		}
+
+		// PT NG 2: latent natives keep the vanilla path "since it takes real-world time anyways". Same cast as PT NG; Open Papyrus' own
+		// NativeFunctionStub keeps byte 0x42 (= NativeFunctionBase::_isLatent) false for this (NativeFunctionStub.h:62)
+		if (reinterpret_cast<const RE::BSScript::NF_util::NativeFunctionBase*>(a_function.get())->GetIsLatent()) {
+			return CallPacing::kVanilla;
+		}
+
+		// PT NG 3 (stacks excluded through the PapyrusTweaks.DisableFastMode() script API) is not ported: that API is PapyrusTweaks.dll's own
+		// native (unbound once Papyrus Tweaks NG is disabled) and no script in the modpack calls it (case 190: 0 of 770 loose + BSA scripts)
+
+		// PT NG 4 and 5: class list and method prefix list
+		const auto&            rules = ::Engine::BSScript::Internal::VanillaPacing::Rules::Get();
+		const std::string_view className{ a_function->GetObjectTypeName().c_str() };
+		const std::string_view functionName{ a_function->GetName().c_str() };
+		// DIVERGENCE (jjamppong compat v1.2): a class-excluded native that only reads static data / computes (FastReadAllowlist.h) is let
+		// through the class rule; the prefix rule below still applies to it
+		if (rules.IsExcludedClass(className)) {
+			if (!::Engine::BSScript::Internal::VanillaPacing::IsFastReadAllowed(className, functionName)) {
+				return CallPacing::kVanilla;
+			}
+			// DIVERGENCE (jjamppong compat v1.3): allowlisted, so fast but capped per stack (a reroll loop without Wait can no longer hold the
+			// update window open to its deadline every frame, see kMaxFastReadCallsPerStackPerUpdate)
+			return rules.HasExcludedPrefix(functionName) ? CallPacing::kVanilla : CallPacing::kFastReadCapped;
+		}
+		return rules.HasExcludedPrefix(functionName) ? CallPacing::kVanilla : CallPacing::kFast;
+	}
+
+	// DIVERGENCE (jjamppong compat v1.3): ComputeCallPacing's answer depends only on the function (its names, native/latent flags and
+	// CanBeCalledFromTasklets, all fixed once natives are bound) and on the static rule lists, so it is remembered per function. v1.3 measured
+	// reads 15-25% slower than upstream 1.1.0 because the rules (case-insensitive class/prefix compares, the allowlist key) ran on every call.
+	// The cache is per thread (no lock on the hot path); natives are never freed, and the entry also keeps the two name pointers so a reused
+	// address with other names is recomputed. Script functions return at once (never paced)
+	CallPacing GetCallPacing(const BSTSmartPointer<IFunction>& a_function)
+	{
+		const IFunction* const function = a_function.get();
+		if (!function->GetIsNative()) {
+			return CallPacing::kFast;
+		}
+
+		struct CachedPacing
+		{
+			const char* className;
+			const char* functionName;
+			CallPacing  pacing;
+		};
+		thread_local std::unordered_map<const IFunction*, CachedPacing> cache;
+
+		const char* const className = function->GetObjectTypeName().c_str();
+		const char* const functionName = function->GetName().c_str();
+		if (const auto it = cache.find(function); it != cache.end() && it->second.className == className && it->second.functionName == functionName) {
+			return it->second.pacing;
+		}
+
+		const CallPacing pacing = ComputeCallPacing(a_function);
+		cache.insert_or_assign(function, CachedPacing{ className, functionName, pacing });
+		return pacing;
+	}
+
+	// jjamppong compat v1.3: ported unchanged from upstream 1.1.0 (3353d56 "pin copy of scripts, objects, arrays when erasing"),
+	// used by MoveBoundObjects, RemoveAllBoundObjects, RemoveAllDiskLoadedBoundObjects and DropAllRunningData
 	// Helper method to enforce pinned copy. An object releasing, in theory, could cascade into modifying `attachedScripts`, but this is not
 	// confirmed and requires RE of the handle policy.
 	void ReleaseAttachedScriptsNoLock(BSTHashMap<VMHandle, BSTSmallSharedArray<Internal::AttachedScript>>& a_attachedScripts, VMHandle a_handle, bool a_onlyDiskLoaded)
@@ -413,6 +518,140 @@ namespace
 	};
 }
 
+// DIVERGENCE (jjamppong compat v1.3): stack dump summary, after PT NG 4.1.1 SummarizeStackDumpHook (LoggerHooks.h:206-305).
+// PT NG hooks the game VM's vtable, which never runs under Open Papyrus, and the dump itself only goes to the Papyrus log, which
+// this pack has turned off (bEnableLogging=0). So an overstress dump left no trace at all. DumpRunningStacksToLog counts every
+// dumped stack by its bottom frame "Type.Function" (the event or call that started it) and writes the most common ones to
+// OpenPapyrus.log, plus the PT NG style summary to the Papyrus log.
+namespace
+{
+	using namespace RE;
+	using namespace RE::BSScript;
+
+	class StackDumpSummary
+	{
+	public:
+		// A stack that has not started yet: name it by its requested call
+		void AddPending(RE::BSScript::Internal::IFuncCallQuery* a_query)
+		{
+			++pendingStacks;
+			if (a_query == nullptr) {
+				Add("<pending call: no query>");
+				return;
+			}
+
+			RE::BSScript::Internal::IFuncCallQuery::CallType callType{};
+			BSTSmartPointer<ObjectTypeInfo>                  objectType;
+			BSFixedString                                    functionName;
+			Variable                                         self;
+			BSScrapArray<Variable>                           args;
+			if (!a_query->GetFunctionCallInfo(callType, objectType, functionName, self, args)) {
+				Add("<pending call: unreadable>");
+				return;
+			}
+			Add(std::format("{}.{}", objectType.get() != nullptr ? objectType->GetName() : "<unknown type>", functionName.c_str()));
+		}
+
+		// A stack with frames: name it by its bottom (first called) frame
+		void AddStarted(const Stack* a_stack)
+		{
+			if (a_stack == nullptr) {
+				return;
+			}
+			++startedStacks;
+
+			const StackFrame* bottom = a_stack->top;
+			if (bottom == nullptr) {
+				Add("<no frames>");
+				return;
+			}
+			while (bottom->previousFrame != nullptr) {
+				bottom = bottom->previousFrame;
+			}
+
+			const auto* function = bottom->owningFunction.get();
+			if (function == nullptr) {
+				Add("<no function>");
+				return;
+			}
+			Add(std::format("{}.{}", function->GetObjectTypeName().c_str(), function->GetName().c_str()));
+		}
+
+		// Called once at the end of DumpRunningStacksToLog, after the dump's spin locks are released (tasklets are still paused by its guard)
+		void Write(ErrorLogger* a_errorLogger) const
+		{
+			using Severity = ErrorLogger::Severity;
+
+			std::vector<std::pair<std::string_view, std::uint32_t>> sorted;
+			sorted.reserve(counts.size());
+			for (const auto& [name, count] : counts) {
+				sorted.emplace_back(name, count);
+			}
+			const auto shown = (std::min)(sorted.size(), kTopCount);
+			std::partial_sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(shown), sorted.end(), [](const auto& a_lhs, const auto& a_rhs) {
+				return a_lhs.second != a_rhs.second ? a_lhs.second > a_rhs.second : a_lhs.first < a_rhs.first;
+			});
+
+			// Papyrus log (only written when the user has Papyrus logging on), same line format as PT NG (PT NG lists every function, least frequent first; here the top 20, most frequent first)
+			if (a_errorLogger != nullptr) {
+				a_errorLogger->PostErrorImpl("###############Stack Dump Summary Start################", Severity::kInfo);
+				for (std::size_t i = 0; i < shown; ++i) {
+					a_errorLogger->PostErrorImpl(std::format("Event: {}, Frequency: {}", sorted[i].first, sorted[i].second).c_str(), Severity::kInfo);
+				}
+				if (sorted.size() > shown) {
+					a_errorLogger->PostErrorImpl(std::format("({} more functions not listed)", sorted.size() - shown).c_str(), Severity::kInfo);
+				}
+				a_errorLogger->PostErrorImpl("###############Stack Dump Summary End##################", Severity::kInfo);
+			}
+
+			// OpenPapyrus.log, at most once per kLogInterval: the dump is triggered by the overstress check (iStackDumpTimeoutMS) and
+			// by console stack dumps, and repeated dumps of the same jam would only repeat the same lines
+			std::uint32_t skipped = 0;
+			if (!ClaimLogSlot(skipped)) {
+				return;
+			}
+			logger::warn("Stack dump summary start: {} stacks ({} running or suspended, {} calls not started yet), {} different bottom functions{}"sv,
+				startedStacks + pendingStacks, startedStacks, pendingStacks, sorted.size(),
+				skipped != 0 ? std::format("; {} earlier dump(s) not summarized here (at most one per {} s)", skipped, kLogInterval.count()) : std::string{});
+			for (std::size_t i = 0; i < shown; ++i) {
+				logger::warn("  {:>6}  {}"sv, sorted[i].second, sorted[i].first);
+			}
+			if (sorted.size() > shown) {
+				logger::warn("  ({} more functions not listed)"sv, sorted.size() - shown);
+			}
+			logger::warn("Stack dump summary end"sv);
+		}
+
+	private:
+		static constexpr std::size_t kTopCount = 20;
+		static constexpr auto        kLogInterval = std::chrono::seconds(10);
+
+		void Add(std::string a_name) { ++counts[std::move(a_name)]; }
+
+		// Returns true when this dump may write to OpenPapyrus.log; a_skipped = dumps left out since the last written summary
+		[[nodiscard]] static bool ClaimLogSlot(std::uint32_t& a_skipped)
+		{
+			static std::mutex                                           logSlotLock;
+			static std::optional<std::chrono::steady_clock::time_point> lastWritten;
+			static std::uint32_t                                        skippedSinceLast = 0;
+
+			const std::scoped_lock guard(logSlotLock);
+			const auto             now = std::chrono::steady_clock::now();
+			if (lastWritten.has_value() && now - *lastWritten < kLogInterval) {
+				++skippedSinceLast;
+				return false;
+			}
+			lastWritten = now;
+			a_skipped = std::exchange(skippedSinceLast, 0);
+			return true;
+		}
+
+		std::unordered_map<std::string, std::uint32_t> counts;
+		std::uint32_t                                   startedStacks = 0;
+		std::uint32_t                                   pendingStacks = 0;
+	};
+}
+
 namespace Engine::BSScript::Internal
 {
 	VirtualMachine::VirtualMachine(ErrorLogger* a_errorLogger, IMemoryPagePolicy* a_memoryPagePolicy, IObjectHandlePolicy* a_handlePolicy, ObjectBindPolicy* a_objectBindPolicy,
@@ -519,6 +758,10 @@ namespace Engine::BSScript::Internal
 
 		StatsEvent event{};
 
+		// DIVERGENCE (jjamppong compat v1): calls deferred during the previous Update join the regular queue now (also while freezing, so the freeze can
+		// converge exactly as with queued calls; AllStacksFrozen only counts queued messages)
+		FlushDeferredCalls();
+
 		const auto updateStart = std::chrono::steady_clock::now();
 
 		{
@@ -546,6 +789,7 @@ namespace Engine::BSScript::Internal
 				// DIVERGENCE: For compatibility, a helper is added that slows specific functions that are known to mistime when ran back-to-back
 				// The long term direction is to patch the individual functions to play nice with the speedups so scripts still have the expected end state
 				// See the `Compatibility` README
+				// (jjamppong compat v1.3: ported from upstream 1.1.0 4d21f90, same place)
 				compatibilityHelper.MarkUpdateStart();
 
 				ProcessResetQueue(resetBudget);
@@ -558,7 +802,7 @@ namespace Engine::BSScript::Internal
 
 				ProcessMessageQueue(messageBudget, a_budget, updateStart, event.runningStacksCount, event.functionMsgCount);
 
-				compatibilityHelper.MarkUpdateEnd();
+				compatibilityHelper.MarkUpdateEnd();  // jjamppong compat v1.3: upstream 1.1.0 4d21f90
 
 				BSSpinLockGuard typeInfoGuard(typeInfoLock);
 
@@ -1001,9 +1245,9 @@ namespace Engine::BSScript::Internal
 #ifdef EXCLUSIVE_SKYRIM_VR
 	bool VirtualMachine::ObjectHasMemberMethod(Object* a_object, const BSFixedString& a_fnName)
 	{
-		const BSTSmartPointer           type(a_object->type);
-		BSTSmartPointer<ObjectTypeInfo> foundType;
-		BSTSmartPointer<IFunction>      foundFunc;
+		const BSTSmartPointer type(a_object->type);
+		BSTSmartPointer<ObjectTypeInfo>       foundType;
+		BSTSmartPointer<IFunction>            foundFunc;
 
 		return GetMemberMethod(type, a_fnName, a_object->currentState, foundType, foundFunc) && foundFunc != nullptr;
 	}
@@ -1878,7 +2122,53 @@ namespace Engine::BSScript::Internal
 		static const auto original = reinterpret_cast<bool (*)(IVMSaveLoadInterface*, LoadStorageWrapper*, SkyrimScript::SaveFileHandleReaderWriter*, bool*, bool*)>(
 			reinterpret_cast<const std::uintptr_t*>(VTABLE_BSScript__Internal__VirtualMachine[2].address())[2]);
 
-		return original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_loadOk, a_saveInvalid);
+		const bool result = original(static_cast<IVMSaveLoadInterface*>(this), a_wrapper, a_handle, a_loadOk, a_saveInvalid);
+
+		// DIVERGENCE (jjamppong compat v1, case 190 patch C): one read-only summary line per load, for crash reports. The vanilla load above rebuilds every
+		// running stack. A frame keeps the copy of its function stored in the save (vanilla ScriptFunction, AE vtable 252888, or vanilla
+		// NativeFunctionStub, AE vtable 252808) only when the in-game function is missing or differs from it (AE 104478, 104513). Both are safe for this
+		// engine (see CodeTasklet::SetupFromStack). With no script changed since the save, the saved-copy counts should be 0.
+		// Still under the tasklet guard above, so no worker touches the stacks while they are counted.
+		// Review fix: the frames are only walked after a successful load; a failed load may leave half-built stacks behind, so then only the result is logged
+		if (!result || (a_loadOk != nullptr && !*a_loadOk)) {
+			logger::info("LoadGame (result {}, loadOk {}): load not reported OK, running stacks not inspected"sv, result, a_loadOk != nullptr ? *a_loadOk : true);
+		} else {
+			const auto    vanillaScriptFunctionVtable = RE::VTABLE_BSScript__Internal__ScriptFunction[0].address();
+			const auto    vanillaNativeStubVtable = RE::VTABLE_BSScript__Internal__NativeFunctionStub[0].address();
+			std::uint32_t stackCount = 0;
+			std::uint32_t frameCount = 0;
+			std::uint32_t savedScriptFrames = 0;
+			std::uint32_t savedNativeFrames = 0;
+			std::uint32_t noFunctionFrames = 0;
+			{
+				BSSpinLockGuard runningStacksGuard(runningStacksLock);
+				for (const auto& entry : allRunningStacks) {
+					const auto& stack = entry.second;
+					if (stack == nullptr) {
+						continue;
+					}
+					++stackCount;
+					for (const auto* frame = stack->top; frame != nullptr; frame = frame->previousFrame) {
+						++frameCount;
+						const auto* function = frame->owningFunction.get();
+						if (function == nullptr) {
+							++noFunctionFrames;
+							continue;
+						}
+						const auto vtable = *reinterpret_cast<const std::uintptr_t*>(function);
+						if (vtable == vanillaScriptFunctionVtable) {
+							++savedScriptFrames;
+						} else if (vtable == vanillaNativeStubVtable) {
+							++savedNativeFrames;
+						}
+					}
+				}
+			}
+			logger::info("LoadGame (result {}): {} running stacks, {} frames; frames using the function copy from the save: {} script, {} native stub; frames with no function: {}"sv,
+				result, stackCount, frameCount, savedScriptFrames, savedNativeFrames, noFunctionFrames);
+		}
+
+		return result;
 	}
 
 	void VirtualMachine::MarkSaveInvalid(BSStorage* a_storage)
@@ -1922,6 +2212,9 @@ namespace Engine::BSScript::Internal
 
 		{
 			BSSpinLockGuard guard(funcQueueLock);
+			deferredCalls.clear();  // DIVERGENCE (jjamppong compat v1)
+			vanillaPacedStacks.clear();
+			fastReadCallCounts.clear();  // DIVERGENCE (jjamppong compat v1.3)
 			FunctionMessage emptyFunctionMessage{};
 			while (funcMsgQueue.Pop(&emptyFunctionMessage)) {}
 			overflowFuncMsgs.clear();
@@ -2103,12 +2396,17 @@ namespace Engine::BSScript::Internal
 
 		// Original: BSTScrapSet<VMStackID> on the thread scrap heap
 		std::unordered_set<VMStackID> dumpedStacks;
+		// DIVERGENCE (jjamppong compat v1.3): counted while the stacks are visited below, so no lock is taken a second time
+		StackDumpSummary summary;
 
 		// Zero-frame stacks are calls that haven't started: dump them with their pending call and remember them
 		// so the running-stacks pass skips them. Stacks that already have frames are left to that pass.
 		const auto dumpIfPending = [&](Stack* a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query) {
 			if (a_stack->frames == 0) {
-				dumpedStacks.insert(a_stack->stackID);
+				// DIVERGENCE (jjamppong compat v1.3): the summary counts a stack once even if it sits in two queues (the dump still prints both)
+				if (dumpedStacks.insert(a_stack->stackID).second) {
+					summary.AddPending(a_query.get());
+				}
 				DumpStackDebugInfo(a_stack, a_query.get(), errorLogger);  // CALL(REL::VariantID(97754, 104492, 0x129bd90).offset(), void, Stack*, const BSTSmartPointer<IFuncCallQuery>&, ErrorLogger*)(a_stack, a_query, errorLogger);  // Stack::DumpDebugInfo
 			}
 		};
@@ -2138,6 +2436,11 @@ namespace Engine::BSScript::Internal
 					dumpIfPending(message.stack.get(), message.funcQuery);
 				}
 			}
+
+			// DIVERGENCE (jjamppong compat v1): vanilla-paced calls held for the next Update are pending calls too
+			for (auto& message : deferredCalls) {
+				dumpIfPending(message.stack.get(), message.funcQuery);
+			}
 		}
 
 		{
@@ -2162,9 +2465,13 @@ namespace Engine::BSScript::Internal
 			for (auto& [stackID, stack] : allRunningStacks) {
 				if (!dumpedStacks.contains(stackID)) {
 					PrintStackTrace(stack.get(), errorLogger);  // CALL(REL::VariantID(97753, 104491, 0x129b890).offset(), void, Stack*, ErrorLogger*)(stack.get(), errorLogger);  // PrintStackTrace
+					summary.AddStarted(stack.get());  // DIVERGENCE (jjamppong compat v1.3): stack dump summary
 				}
 			}
 		}
+
+		// DIVERGENCE (jjamppong compat v1.3): one summary per dump, written after the spin locks above are released
+		summary.Write(errorLogger);
 	}
 
 	void VirtualMachine::PushTask(CodeTasklet* a_tasklet)
@@ -2197,6 +2504,61 @@ namespace Engine::BSScript::Internal
 		uiWaitingFunctionMessages += 1;
 
 		return pushed;
+	}
+
+	// DIVERGENCE (jjamppong compat v1): Vanilla-paced natives (GetCallPacing). Same message as QueueFunctionCall, held until the next Update
+	// starts (FlushDeferredCalls at the top of Update), so a stack gets one such call per Update. No count cap anywhere: the flush moves every
+	// held call into the regular queue, whose loop is limited by time only (ProcessMessageQueue), as vanilla's was.
+	// DIVERGENCE (jjamppong compat v1.3): also takes an allowlisted call past its stack's cap for this Update (ClaimFastReadCall)
+	void VirtualMachine::DeferFunctionCall(const BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query)
+	{
+		BSSpinLockGuard funcQueueGuard(funcQueueLock);
+		FunctionMessage functionMessage{};
+		functionMessage.type = FunctionMessage::Type::kCall;
+		functionMessage.stack = a_stack;
+		functionMessage.funcQuery = a_query;
+		deferredCalls.push_back(functionMessage);
+	}
+
+	// Called at the top of Update and from PrepareForSave (possibly another thread, so the working copy is a local). Also starts the next pacing
+	// round: no stack has run a vanilla-paced call yet (and, v1.3, every stack gets a fresh allowlist budget)
+	void VirtualMachine::FlushDeferredCalls()
+	{
+		std::vector<FunctionMessage> pending;
+		{
+			BSSpinLockGuard funcQueueGuard(funcQueueLock);
+			vanillaPacedStacks.clear();
+			fastReadCallCounts.clear();  // DIVERGENCE (jjamppong compat v1.3); clear() keeps the buckets, so no per-Update reallocation
+			if (deferredCalls.empty()) {
+				return;
+			}
+			pending.reserve(deferredCalls.size());
+			pending.swap(deferredCalls);
+		}
+		for (const auto& message : pending) {
+			QueueFunctionCall(message.stack, message.funcQuery);  // arrival order kept
+		}
+	}
+
+	// True if this is the stack's first vanilla-paced call in the current Update (and records it)
+	bool VirtualMachine::ClaimVanillaPacedCall(VMStackID a_stackID)
+	{
+		BSSpinLockGuard funcQueueGuard(funcQueueLock);
+		return vanillaPacedStacks.insert(a_stackID).second;
+	}
+
+	// DIVERGENCE (jjamppong compat v1.3): true if the stack is still within its allowlist budget for the current Update (and counts this call).
+	// Saturates at the cap, so a stack that keeps getting deferred cannot overflow the counter. Only allowlisted natives (CallPacing::kFastReadCapped)
+	// pay for this lock; it is short next to the update-thread hand-over those calls make anyway
+	bool VirtualMachine::ClaimFastReadCall(VMStackID a_stackID)
+	{
+		BSSpinLockGuard funcQueueGuard(funcQueueLock);
+		auto&           count = fastReadCallCounts[a_stackID];
+		if (count >= ::Engine::BSScript::Internal::VanillaPacing::kMaxFastReadCallsPerStackPerUpdate) {
+			return false;
+		}
+		++count;
+		return true;
 	}
 
 	void VirtualMachine::QueueReturn(const BSTSmartPointer<Stack>& a_stack)
@@ -2471,6 +2833,38 @@ namespace Engine::BSScript::Internal
 		// thread always passes false), so the update thread can never end up waiting for itself here
 		const bool handOverToUpdateThread = a_callingFromTasklets && !functionCallableFromTasklets && IsUpdateWindowOpen();
 
+		// DIVERGENCE (jjamppong compat v1.3): the two pacing checks below, looked up once. Same gating as v1.2 (window open on either side, the
+		// update-thread side reads the window once as before); both sides are mutually exclusive through a_callingFromTasklets
+		const bool       pacedOnUpdateThread = !a_callingFromTasklets && IsUpdateWindowOpen();
+		const CallPacing callPacing = (handOverToUpdateThread || pacedOnUpdateThread) ? GetCallPacing(function) : CallPacing::kFast;
+		// An allowlisted native past its stack's cap for this Update is deferred exactly like a vanilla-paced one (on both sides). Only such
+		// natives reach ClaimFastReadCall, so nothing else pays for its lock
+		const auto overFastReadCap = [&]() { return callPacing == CallPacing::kFastReadCapped && !ClaimFastReadCall(a_stack->stackID); };
+
+		if (handOverToUpdateThread && (callPacing == CallPacing::kVanilla || overFastReadCap())) {
+			// DIVERGENCE (jjamppong compat v1): vanilla pacing for Open Papyrus' polling readers and PT NG's default exclusions (GetCallPacing).
+			// Exactly the vanilla non-tasklet queue path (the exchanged object lock stays held, like the window-closed path below), except the message is
+			// held back until the next Update starts, so it can never run in this Update's message loop: one call per Update per stack, as in vanilla.
+			// With the window closed nothing changes: such a call already takes the plain queue path at the end of this function.
+			// Replaces 1.0.2's kOther park for the pollers. That sweep serves at most 25 stacks per Update across every kOther park
+			// (SuspendedStackManager.cpp MAX_MISCELLANEOUS_STACKS_TO_TRY), fine for 8 rare readers but it would starve PT NG's list (every Set*/Add*/
+			// Remove*/Register*... native). The message loop has a time budget and no count cap, like vanilla's (70% of the Update budget, vanilla 45%)
+			DeferFunctionCall(a_stack, a_query);
+			return FunctionCallStatus::kStalled;
+		}
+
+		// DIVERGENCE (jjamppong compat v1, review fix): the non-tasklet side of the same rule (update thread, or whichever thread calls
+		// ReturnFromLatent -> OnObjectFree(false) -> AttemptStackResume(false); Claim/Defer take funcQueueLock, so any thread is fine). Tasklet workers keep running during the whole Update, so
+		// a vanilla-paced call can also reach the update thread inside the Update that already ran one for this stack: queued by a worker whose object
+		// lock exchange failed or whose callee was still initializing (QueueFunctionCall above, taken by this Update's message loop), or resumed by
+		// OnObjectFree / the resume queue. The first vanilla-paced call of a stack in an Update runs; any later one is deferred to the next Update,
+		// holding the exchanged lock exactly like the tasklet path above. A deferred message runs in the next Update as that stack's first one.
+		// With the window closed (outside Update, or while freezing) nothing changes
+		if (pacedOnUpdateThread && ((callPacing == CallPacing::kVanilla && !ClaimVanillaPacedCall(a_stack->stackID)) || overFastReadCap())) {
+			DeferFunctionCall(a_stack, a_query);
+			return FunctionCallStatus::kStalled;
+		}
+
 		if (!a_callingFromTasklets || functionCallableFromTasklets || handOverToUpdateThread) {
 			if (!ValidateSignatureAndFixupNones(function, args, errorLogger, a_stack)) {
 				return abortCall();
@@ -2488,9 +2882,15 @@ namespace Engine::BSScript::Internal
 							return FunctionCallStatus::kStalled;
 						}
 					} else {
+						// jjamppong compat v1.3: upstream 1.1.0 4d21f90. Natives run directly on a non-tasklet thread are noted, never delayed. This
+						// includes the fork's PT NG paced calls run from the message loop, so a time-sensitive native handed over later in this Update
+						// on the same object is still held back by ServeUpdateRequests
 						if (!a_callingFromTasklets) {
 							compatibilityHelper.NoteFunctionCall(function.get(), a_stack);
 						}
+						// DIVERGENCE (jjamppong compat v1.3): crash context, see compat/ScriptCrashContext.h. Covers the update thread and any thread that
+						// resumes a stack (ReturnFromLatent -> AttemptStackResume); on a tasklet worker it only re-records the stack Process already recorded
+						const compat::crashctx::ScriptScope scriptScope(a_stack.get(), compat::crashctx::ScopeKind::kNativeCall);
 						callResult = function->Call(a_stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), a_callingFromTasklets);
 					}
 
@@ -3298,6 +3698,7 @@ namespace Engine::BSScript::Internal
 	// DIVERGENCE: Helper method to migrate data as-needed for a vanilla save
 	void VirtualMachine::PrepareForSave()
 	{
+		FlushDeferredCalls();  // DIVERGENCE (jjamppong compat v1): saved like any queued call
 		{
 			BSSpinLockGuard guard(suspendQueueLock);
 			auto            allSuspendedStacks = suspendedStackManager.ExtractAllSuspendedStacks();
@@ -3372,10 +3773,16 @@ namespace Engine::BSScript::Internal
 			ordered = request->next;  // Read before the worker is released, `request` is gone once it sees kDone
 
 			// Same as the message queue path: the call runs in update mode (`a_callingFromTasklets` false). The worker handles whatever comes back
+			// jjamppong compat v1.3: upstream 1.1.0 4d21f90. A blocked call is not run: kFailedRetry makes the worker pop the frame, release the lock
+			// it took and park the stack (kOther); the next Update's synchronous sweep runs it on the update thread without asking again. In this fork
+			// only natives GetCallPacing let through get here (the PT NG paced ones were deferred before the hand-over)
 			if (compatibilityHelper.IsBlockedForUpdateWindow(request->function, request->stack)) {
 				request->result = IFunction::CallResult::kFailedRetry;
 			} else {
 				compatibilityHelper.NoteFunctionCall(request->function, request->stack);
+				// DIVERGENCE (jjamppong compat v1.3): crash context for the handed-over native, see compat/ScriptCrashContext.h. Scoped to the call only:
+				// the worker holds the stack until it sees kDone below
+				const compat::crashctx::ScriptScope scriptScope(request->stack.get(), compat::crashctx::ScopeKind::kNativeCall);
 				request->result = request->function->Call(request->stack, errorLogger, reinterpret_cast<RE::BSScript::Internal::VirtualMachine*>(this), false);
 			}
 
