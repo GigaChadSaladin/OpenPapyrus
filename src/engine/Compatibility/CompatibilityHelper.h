@@ -1,0 +1,44 @@
+#pragma once
+
+#include <unordered_set>
+
+namespace Engine
+{
+	using namespace RE;
+	using namespace RE::BSScript;
+	/**
+	 * Logic to help OpenPapyrus slow down in specific cases as edge cases are found. This is a bandaid fix for existing scripts and compatibility of existing Skyrim functions
+	 * TODO: Long-term, preferably fix the identified functions here and remove them here as they are fixed
+	 * (example: `RemoveSpell` defers the actual removal, while `AddSpell` runs immediately. A hook could ensure both defer, or both run immediately in the correct order in all cases)
+	 * Such fixes is outside Open Papyrus, and be best off as a `Open Papyrus Helper` mod. Fixing it this way will allow these compatibility pairings to be removed
+	 * The actual design is still to be decided, and an argument can be made to keep such fixing in this repo
+	 */
+	class CompatibilityHelper
+	{
+	public:
+		/**
+		 * Checks under current conditions if a function can be invoked, or a delay is required to match vanilla
+		 * @param a_function function to check
+		 * @param a_stack stack the function calls under
+		 * @return true if the function should be delayed to retry later. False if the function can be invoked now
+		 */
+		[[nodiscard]] bool IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack) const;
+
+		/**
+		 * Notes that a function was called in `Update` for tracking
+		 * @param a_function The function that was called in `Update` or update window from `Update`
+		 * @param a_stack The stack the function calls under
+		 */
+		void NoteFunctionCall(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack);
+
+
+		void MarkUpdateStart();
+
+		void MarkUpdateEnd();
+
+	private:
+		// List of objects called in a given update pass, by handle.
+		// Sensitive functions called to different handles are valid, but calls to the same object that are sensitive must delay
+		std::unordered_set<VMHandle> sensitiveObjectsCalled{};
+	};
+}

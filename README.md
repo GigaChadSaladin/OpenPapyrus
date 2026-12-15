@@ -55,8 +55,15 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     the start of `Update` and serves the handed-over calls at the end of it, for the rest of the update budget. Hundreds of
     calls per frame are served instead of one per script. Latent natives are handed over too. Natives that scripts poll right
     after starting something (`UI.IsMenuOpen`, `Utility.IsInMenuMode`, `Scene.IsPlaying`, ...) are kept a frame apart, see
-    [polling readers](src/engine/README.md#polling-readers-keep-a-frame).
+    [compatibility helper](src/engine/README.md#compatibility-helper).
     See the [engine README](src/engine/README.md#update-window).
+- **Compatibility helper.** Running many natives per frame breaks scripts that depended on vanilla's one native per frame. The
+    engine keeps a frame apart only the natives that were found to break: readers that scripts poll after starting something
+    (`UI.IsMenuOpen`, `GetAnimationVariableBool`, ...), `Debug.SendAnimationEvent` (an attack sent from an `OnAnimationEvent`
+    handler in the same frame the event arrives is dropped by the game), and spell, perk and equip natives acting on the same
+    actor (`RemoveSpell` only queues the removal while `AddSpell` applies at once, so remove then add in one frame leaves the
+    ability removed). Everything else keeps the speedup. See the [engine README](src/engine/README.md#compatibility-helper) and
+    the [Compatibility README](src/engine/Compatibility/README.md).
 - **Missing type references.** In vanilla, a script that uses a type from a mod that is not installed (an optional framework,
     for example) survives or dies depending on load order: a script linked before the missing type is processed keeps working
     and simply holds `None`, but a script linked after it is marked invalid completely, losing all its functions, variables and

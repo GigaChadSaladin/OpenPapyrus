@@ -9,6 +9,7 @@
 #include "RE/V/VirtualMachine.h"
 #include "engine/BSScript/IVirtualMachine.h"
 #include "engine/BSScript/LinkerProcessor.h"
+#include "engine/Compatibility/CompatibilityHelper.h"
 #include "engine/Stack/Suspension/SuspendedStackManager.h"
 #include "engine/Tasklet/TaskletManager.h"
 
@@ -392,6 +393,7 @@ namespace Engine::BSScript::Internal
 		SuspendedStackManager suspendedStackManager;
 		// DIVERGENCE: Update window state, see TaskletUpdateWindow.h
 		std::atomic<UpdateWindow::Request*> updateRequests{ UpdateWindow::Closed() };  // Head of the pushed requests (LIFO), or Closed()
+		CompatibilityHelper compatibilityHelper{};
 	};
 
 	static_assert(!std::is_abstract_v<VirtualMachine>, "VirtualMachine must be a concrete (non-abstract) class, fully implemented or stubbed");

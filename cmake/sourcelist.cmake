@@ -7,6 +7,7 @@ set(sources ${sources}
 	src/engine/BSScript/Internal/VirtualMachine.cpp
 	src/engine/BSScript/LinkerProcessor.cpp
 	src/engine/BSScript/Util.cpp
+	src/engine/Compatibility/CompatibilityHelper.cpp
 	src/engine/Stack/Memory/SlabMemoryPagePolicy.cpp
 	src/engine/Stack/Suspension/SuspendedStackManager.cpp
 	src/engine/Tasklet/TaskletManager.cpp

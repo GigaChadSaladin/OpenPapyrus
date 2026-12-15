@@ -256,39 +256,63 @@ still waits up to `kMaxIdleMicroseconds`. Nothing may wait for tasklets (`Taskle
 worker waiting on a handed-over call counts as running, so the wait would hit the 5 second timeout. The barrier users assume
 `Update` is not running alongside them.
 
-### Polling readers keep a frame
+### Compatibility helper
 
-Code: `RequiresSlowPacing` and its check in `AttemptFunctionCall` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+Code: `Engine::CompatibilityHelper` in [`Compatibility/CompatibilityHelper.cpp`](Compatibility/CompatibilityHelper.cpp) (see its [README](Compatibility/README.md)). The
+decision is made in `ServeUpdateRequests`, calls run directly on the update thread are noted in `AttemptFunctionCall`, and `Update` resets the per-`Update` state
+(`MarkUpdateStart` / `MarkUpdateEnd`), all in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
 
-**Vanilla:** a stack's non-tasklet natives run in the message loop, one per `Update`. Many scripts start something the game finishes
-later in the frame and then poll for it on the next call (`UI.OpenCustomMenu`, then `While UI.IsMenuOpen(...)`). The frame between
-the two calls is what makes the poll see the started state.
+**Vanilla:** a stack's non-tasklet natives run in the message loop, one per `Update`, and a member native holds its object's lock while it waits in the queue, so two
+natives on one object never run in the same `Update` either. Scripts depend on the spacing without knowing: they start something the game finishes later and then poll
+for it, they respond to an event one call later than the game processed it, or they call a native that only queues its work and then a second native that touches the same
+state.
 
-**Engine:** the [update window](#update-window) serves both calls inside one `Update`, microseconds apart, so the poll can read the state
-before it exists. The loop then ends at once. This broke The Book of Origins (its menu opened with no listener, "Continue" and "Random" did
-nothing). Reference mode is unaffected.
+**Engine:** the [update window](#update-window) serves many natives inside one `Update`, microseconds apart, so the second call can land before the game has finished the first.
+Three families of scripts were found that break. The helper keeps exactly those a frame apart and leaves everything else at full speed. Reference mode is unaffected.
 
-**Rule:** `RequiresSlowPacing` is a manual list of native `class.function` pairs (case-insensitive) that scripts are known to poll this way. When a
-worker would hand one of them to the update window, `AttemptFunctionCall` parks the stack instead (`kRetryCall`, `SuspendReason::kOther`). The synchronous
-sweep (`SuspendedStackManager::Update(false)`, the end of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTasklets` false, so it
-runs inline on the next `Update` and is never handed over (or re-parked). With the window closed the call takes the queue path, which also lands in a later `Update`.
+**Rule:** the update thread asks `IsBlockedForUpdateWindow` before it runs a handed-over native. A blocked call is not run: the request completes with `kFailedRetry`, the worker
+pops the frame, releases the lock it took and parks the stack (`kRetryCall`, `SuspendReason::kOther`). The synchronous sweep (`SuspendedStackManager::Update(false)`, the end
+of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTasklets` false, so it runs inline in the next `Update`. That path does not ask again, so a call is
+delayed at most once. With the window closed the call takes the queue path, which also lands in a later `Update`. Matching is by declaring class and function name
+(`BSFixedString` equality, the string pool ignores case), natives only.
 
-| Reader | Polled after |
-|---|---|
-| `UI.IsMenuOpen`, `Utility.IsInMenuMode` | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `Actor.ShowBarterMenu`, `ObjectReference.Activate` on a container or crafting station |
-| `ObjectReference.IsInDialogueWithPlayer` | `ObjectReference.Activate` on an actor |
-| `ObjectReference.GetAnimationVariableBool`, `GetAnimationVariableInt`, `GetAnimationVariableFloat` | `Actor.DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent` |
-| `ObjectReference.GetOpenState` | `ObjectReference.Activate` on a door |
-| `Scene.IsPlaying` | `Scene.Start` |
+| Family | Natives | Why |
+|---|---|---|
+| Polling readers | `UI.IsMenuOpen`, `Utility.IsInMenuMode`, `ObjectReference.IsInDialogueWithPlayer`, `GetAnimationVariableBool`, `GetAnimationVariableInt`, `GetAnimationVariableFloat`, `ObjectReference.GetOpenState`, `Scene.IsPlaying` | Polled after `UI.OpenCustomMenu`, `Actor.OpenInventory`, `ShowBarterMenu`, `Activate`, `DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent` or `Scene.Start`. The loop must not see the state before the game starts it. Broke The Book of Origins (`UI.OpenCustomMenu` then `While UI.IsMenuOpen`) |
+| Animation event responses | `Debug.SendAnimationEvent` | `SendEvent` queues an `OnAnimationEvent` handler, so it starts in the `Update` after the game fired the event. In vanilla each of its natives then runs a frame apart. In the engine a handler that sends an input event straight away does it in the handler's first `Update`. The attack buffer closes at `AttackWinEnd`, and an `attackStart` sent that early is dropped (second swing 0/4, vanilla 4/4) |
+| Pairs on one object | `Actor.RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll` | Per object and `Update`, only the first of these runs; the others wait for the next `Update` (below) |
 
-Adding a reader: add its `class.function` to `pollingFunctions`. The class is the one that declares the function (`ObjectReference.GetOpenState`, not
-`Actor`), as the dump of bound natives shows it.
+**Pairs on one object.** `CompatibilityHelper` keeps the handles of the objects a listed native already ran on during this `Update` (`NoteFunctionCall`, update thread only, cleared by
+`MarkUpdateStart` and `MarkUpdateEnd`). Any other listed native on the same handle is delayed to the next `Update`. The key is the form handle, not the `Object`, since a form can have
+several (the native type and each attached script). It is deliberately wider than the failing pairs: any listed native blocks any other, including itself, which is also what vanilla's
+object lock did, and it avoids having to name pairs. The cost is that a loop of `AddSpell` or `EquipItem` calls on one actor runs at one per `Update`, as in vanilla, while other actors
+and all other natives are unaffected.
+
+The reason `RemoveSpell` then `AddSpell` breaks (found in the original code): `Actor.RemoveSpell` only queues the removal (`BSTaskPool::QueueRemoveSpell`) and returns true whatever
+the outcome, while `Actor.AddSpell` applies the effects and updates the spell list at once. In one `Update` the add finds the spell still in the list, does not add it again, and the queued
+removal then removes it, so the ability is gone. With a frame between them the removal lands first. Seen in Automatic Attribute Advancement (`ApplyStat`: `SetNthEffectMagnitude`,
+`RemoveSpell`, `AddSpell`): the attribute abilities never applied and the character stats stayed at base.
+
+Measured with a custom unit test script (one run each, 3 samples per cell; "back to back" means both natives in one `Update`):
+
+| Pair | Engine before | Engine now | Vanilla |
+|---|---|---|---|
+| `RemoveSpell`, `AddSpell` | 0/3 | 3/3 | 3/3 |
+| `RemovePerk`, `AddPerk` | 0/3 | 3/3 | 3/3 |
+| `UnequipItem`, `EquipItem` | 0/3 | 3/3 | 3/3 |
+| `UnequipItemSlot`, `EquipItem` | 0/3 | 3/3 | 3/3 |
+| `EquipItem`, `UnequipItem` | 0/3 | 1/3 | 2/3 (flaky) |
+| `EquipItem`, `UnequipAll` | 0/3 | 2/3 | 2/3 (flaky) |
+
 
 **Limits:**
-- A reader runs at least one `Update` after a starter that was handed over or run from the message loop. It can run later: the sweep takes at most 25
-  stacks per `Update` and shares its list with other `kOther` parks. Later is acceptable for polling.
+- A delayed call runs at least one `Update` later. It can run later: the sweep takes at most 25 stacks per `Update` and shares its list with other `kOther` parks. Later is acceptable for all three families.
 - Rare exception: a starter executed by the vanilla resume loop (a stack restored from a save) runs before the sweep, so its reader can run in the same `Update`.
-- The sweep has to stay synchronous. A retry from another thread passes `a_callingFromTasklets` true, sees the open window, parks again and starves the reader.
+- The sweep has to stay synchronous. A retry from another thread passes `a_callingFromTasklets` true, sees the open window, parks again and starves the call.
+- The check runs only for natives handed to the update window. Natives run on the update thread (a retry, a message-queue call, a stack woken by an object lock release) are noted but never delayed. Two stacks
+  that act on the same object in the same `Update` through those paths are not separated. The failing pairs act on the same spell or item, which two stacks rarely do at once.
+- Not measured, so not listed: `EquipItemEx`, `EquipItemById`, `UnequipItemEx` and the other ways to equip, and `PlayIdle`, `SetAnimationVariable*`, `DrawWeapon` and `SheatheWeapon` as the response to an animation event.
+- This is a workaround for scripts, not a fix of the natives. The long-term fix is to patch the natives (`RemoveSpell` and the others) so a pair behaves in one frame, then remove them from the lists.
 
 ### Natives never run on tasklet workers
 
@@ -473,8 +497,3 @@ unlimited). The cursor is saved for the next call as before.
 **Why:** a sweep that stops after one erase can not keep up when more than one entry per frame becomes garbage (the engine's own
 per-frame cleanup had re-created the vanilla bug). Because the saved cursor is no longer compared, an erase before it (which shifts it)
 or at the end of the list (which clamps it) cannot end the sweep early either.
-
-**Limits:** `arrays` is normally empty in the engine (see the array registry row in
-[`docs/OriginalEngineFindings.md`](../../docs/OriginalEngineFindings.md)), so in practice only the object sweep benefits. A sweep now
-erases as many entries as the budget allows in one go, so a frame that had a long backlog spends its full 5% on cleanup instead of
-almost nothing. The `reference` implementation keeps the vanilla loop.
