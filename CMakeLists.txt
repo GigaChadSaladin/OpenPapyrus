@@ -212,3 +212,48 @@ if (MSVC)
 	string(REPLACE "/Ob2" "/Ob3" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
 
 endif ()
+
+# ---- Bundle the mod ----
+
+# Lays the DLL, PDB and the Papyrus script (source and compiled) out the way the mod is installed, and zips it:
+#   <build dir>/bundle/<BUNDLE_NAME>/SKSE/Plugins/<NAME>.dll and .pdb
+#   <build dir>/bundle/<BUNDLE_NAME>/Scripts/PapyrusVM.pex
+#   <build dir>/bundle/<BUNDLE_NAME>/Scripts/Source/PapyrusVM.psc
+#   <build dir>/../<BUNDLE_NAME>.zip  (`build/` with the presets, shared by every preset: the last build of a version and variant overwrites the zip)
+# BUNDLE_NAME holds the mod name and version, e.g. `Open Papyrus 1.1.1`
+# The work is in cmake/bundle.cmake, it rebuilds the bundle and the zip from scratch every time
+if (ENABLE_SKYRIM_VR)
+	set(BUNDLE_NAME "Open Papyrus VR ${PROJECT_VERSION}")
+else ()
+	set(BUNDLE_NAME "Open Papyrus ${PROJECT_VERSION}")
+endif ()
+
+cmake_path(SET BUNDLE_ZIP NORMALIZE "${CMAKE_CURRENT_BINARY_DIR}/../${BUNDLE_NAME}.zip")
+
+set(
+	BUNDLE_COMMAND
+		${CMAKE_COMMAND}
+			"-DBUNDLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/bundle/${BUNDLE_NAME}"
+			"-DBUNDLE_ZIP=${BUNDLE_ZIP}"
+			"-DPLUGIN_DLL=$<TARGET_FILE:${PROJECT_NAME}>"
+			"-DPLUGIN_PDB=$<TARGET_PDB_FILE:${PROJECT_NAME}>"
+			"-DSCRIPT_PEX=${CMAKE_CURRENT_SOURCE_DIR}/src/script/PapyrusVM.pex"
+			"-DSCRIPT_PSC=${CMAKE_CURRENT_SOURCE_DIR}/src/script/source/PapyrusVM.psc"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/bundle.cmake"
+)
+
+add_custom_command(
+	TARGET ${PROJECT_NAME}
+	POST_BUILD
+	COMMAND ${BUNDLE_COMMAND}
+	VERBATIM
+)
+
+# Runs on every full build, after the plugin. A POST_BUILD step only runs when the plugin relinks, so on its own it would not restore a deleted bundle
+add_custom_target(
+	${PROJECT_NAME}Bundle
+	ALL
+	COMMAND ${BUNDLE_COMMAND}
+	VERBATIM
+)
+add_dependencies(${PROJECT_NAME}Bundle ${PROJECT_NAME})

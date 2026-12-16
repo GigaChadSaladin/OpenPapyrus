@@ -144,6 +144,19 @@ cmake --build --preset relwithdebinfo-windows-msvc-flatrim
 
 `cmake --list-presets` shows the others (VR, debug, clang-cl).
 
+**Bundle:** every build creates a zip file for Nexus or mod organizers for easy install:
+
+```
+build/<preset>/bundle/Open Papyrus X.Y.Z/
+├── SKSE/Plugins/OpenPapyrus.dll
+├── SKSE/Plugins/OpenPapyrus.pdb
+├── Scripts/PapyrusVM.pex
+└── Scripts/Source/PapyrusVM.psc
+build/Open Papyrus X.Y.Z.zip
+```
+
+The VR build creates `Open Papyrus VR X.Y.Z` instead. The bundle and the zip are rebuilt from scratch every time
+
 **Linux:** see [linux-cross-compile](linux-cross-compile/README.md).
 
 ## Contributing
