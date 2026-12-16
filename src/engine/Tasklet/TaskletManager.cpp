@@ -20,7 +20,7 @@ namespace
 		return MAX_WORKERS;
 	}
 
-	// Set on the pool's own threads, so StopExecution knows not to wait for the task that is calling it
+	// Set on the pool's own threads, see `StopExecution` and `IsWorkerThread`
 	thread_local bool isWorkerThread = false;
 }
 
@@ -48,6 +48,11 @@ TaskletManager::~TaskletManager()
 	for (auto& worker : workers_) {
 		worker.join();
 	}
+}
+
+bool TaskletManager::IsWorkerThread() noexcept
+{
+	return isWorkerThread;
 }
 
 void TaskletManager::WorkerLoop()

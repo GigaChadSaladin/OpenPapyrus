@@ -263,7 +263,9 @@ can make hundreds per frame (5-10 microseconds per call for the light natives).
 - **Close.** A request still unserved at close fails with `kFailedRetry`: the worker pops the frame and parks the stack, and
   the next `Update`'s resume phase runs the call on the update path. A push after the close is refused and uses the queue path.
 
-The update thread never hands over to itself: `a_callingFromTasklets` is only true on worker threads.
+The update thread never hands over to itself. `a_callingFromTasklets` is not enough to tell: `PapyrusVM.ShallowClone` runs on the update
+thread and returns its clone in tasklet mode, which can wake a waiter in the same mode. The hand-over therefore also requires
+`TaskletManager::IsWorkerThread`, and a tasklet-mode call from any other thread is queued as in vanilla.
 
 **Limits:** calls handed over before the serving phase wait for it, and messages workers queue during the window (returns)
 wait for the next `Update`. Latent natives are handed over like any other: after `kInProgress` the worker backs out without

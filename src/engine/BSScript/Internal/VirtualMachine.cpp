@@ -2468,9 +2468,8 @@ namespace Engine::BSScript::Internal
 		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets() && !function->GetIsNative();
 
 		// DIVERGENCE: Update window. While the window is open, a tasklet hands its non-tasklet native to the update thread instead of queueing it for the next Update.
-		// `a_callingFromTasklets` is only ever true on a tasklet worker thread (CodeTasklet::HandleCALL, and the resume paths forward the flag they were given, the update
-		// thread always passes false), so the update thread can never end up waiting for itself here
-		const bool handOverToUpdateThread = a_callingFromTasklets && !functionCallableFromTasklets && IsUpdateWindowOpen();
+		// `a_callingFromTasklets` can also be true on the update thread (`PapyrusVM.ShallowClone`), which would then wait for itself, so check for a real worker
+		const bool handOverToUpdateThread = a_callingFromTasklets && !functionCallableFromTasklets && TaskletManager::IsWorkerThread() && IsUpdateWindowOpen();
 
 		if (!a_callingFromTasklets || functionCallableFromTasklets || handOverToUpdateThread) {
 			if (!ValidateSignatureAndFixupNones(function, args, errorLogger, a_stack)) {

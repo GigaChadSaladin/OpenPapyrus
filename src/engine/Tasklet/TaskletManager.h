@@ -51,6 +51,11 @@ public:
 	 */
 	void StopExecution();
 
+	/**
+	 * Whether the calling thread is one of the pool's own workers
+	 */
+	[[nodiscard]] static bool IsWorkerThread() noexcept;
+
 private:
 	void WorkerLoop();
 
