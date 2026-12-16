@@ -5,8 +5,14 @@ if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/local-env.cmake)
 else ()
 	message(
 			FATAL_ERROR
-			"local-env.cmake not found. This is required for proper linux cross-compiling. See `local-env-TEMPLATE.cmake` for details"
+			"local-env.cmake not found. This holds the paths of your local build setup. See `local-env-TEMPLATE.cmake` for details"
 	)
+endif ()
+
+# Presets without a toolchain file (Windows) use the vcpkg from local-env.cmake. Must be set before project()
+if (NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT})
+	file(TO_CMAKE_PATH "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" _vcpkg_toolchain)
+	set(CMAKE_TOOLCHAIN_FILE "${_vcpkg_toolchain}" CACHE FILEPATH "")
 endif ()
 
 
@@ -23,8 +29,8 @@ set(VERSION 1.1.0)
 
 # For Clang-CL only, ensures IDEs like CLION properly see CLIB-NG headers
 add_compile_options(
-		/clang:-isystem/${CLIB_PATH}/include # Custom include to ensure automatic CLIB inclusion
-		/clang:-isystem/${CLIB_PATH}/extern/openvr/headers # Custom include to ensure automatic CLIB inclusion
+		"$<$<CXX_COMPILER_ID:Clang>:/clang:-isystem${CLIB_PATH}/include>" # Custom include to ensure automatic CLIB inclusion
+		"$<$<CXX_COMPILER_ID:Clang>:/clang:-isystem${CLIB_PATH}/extern/openvr/headers>" # Custom include to ensure automatic CLIB inclusion
 )
 
 project(
@@ -65,7 +71,7 @@ set(CommonLibName "CommonLibSSE")
 # CLIB copies the commonlib-shared (REX) headers into its own build dir, which makes them a regular include dir. Treat it as a system include dir like
 # CLIB's own include dir above, so warnings in third-party headers stay quiet. Must be set before CLIB is added: it also has to reach CLIB's own targets
 add_compile_options(
-		/clang:-isystem${CMAKE_CURRENT_BINARY_DIR}/${CommonLibName}/_commonlib_shared_include
+		"$<$<CXX_COMPILER_ID:Clang>:/clang:-isystem${CMAKE_CURRENT_BINARY_DIR}/${CommonLibName}/_commonlib_shared_include>"
 )
 
 if (DEFINED CLIB_PATH AND NOT ${CLIB_PATH} STREQUAL "" AND IS_DIRECTORY ${CLIB_PATH})

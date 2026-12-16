@@ -119,6 +119,27 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     rest of the cleanup budget goes unused (the bug the GC Bug Fix mod patches). The engine examines every entry that was present at the
     start of the sweep exactly once, within the same time budget. See the [engine README](src/engine/README.md#round-robin-cleanup).
 
+## Building
+
+OpenPapyrus needs the [`virtualmachine-re`](https://github.com/Nightfallstorm/CommonLibSSE/tree/virtualmachine-re) branch of
+CommonLibSSE-NG, with its submodules, and [vcpkg](https://github.com/microsoft/vcpkg). Copy `local-env-TEMPLATE.cmake` to
+`local-env.cmake` and fill in both paths.
+
+The branch is temporary, its changes are planned to go upstream
+([#2](https://github.com/Nightfallstorm/OpenPapyrus/issues/2)).
+
+**Windows:** install Visual Studio with the "Desktop development with C++" workload (and "C++ Clang tools" for the `clangcl`
+presets), then run from an *x64 Native Tools Command Prompt*:
+
+```
+cmake --preset build-relwithdebinfo-windows-msvc-flatrim
+cmake --build --preset relwithdebinfo-windows-msvc-flatrim
+```
+
+`cmake --list-presets` shows the others (VR, debug, clang-cl).
+
+**Linux:** see [linux-cross-compile](linux-cross-compile/README.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the commit format, the rules for keeping `engine` and `reference` in sync, and how to document a change.

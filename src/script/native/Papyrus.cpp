@@ -117,13 +117,13 @@ namespace Papyrus
 		BSTSmartPointer<Stack> stack;
 		vm->GetStackByID(a_id, stack);
 		if (stack == nullptr) {
-			return -1;
+			return static_cast<StackID>(-1);
 		}
 
 		BSTSmartPointer<Stack> childStack;
 		const bool success = ForkStack(vm, stack, false, childStack);
 
-		return success ? childStack->stackID : -1;
+		return success ? childStack->stackID : static_cast<StackID>(-1);
 	}
 
 	bool Bind(VM* a_vm)

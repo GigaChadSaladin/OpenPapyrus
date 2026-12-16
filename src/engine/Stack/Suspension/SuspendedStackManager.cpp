@@ -184,12 +184,12 @@ void SuspendedStackManager::Update(bool a_callingFromTasklets)
 #ifdef ENABLE_SKYRIM_VR
 		{
 			if (!VR::IsPlayroomActive()) {
-				auto stacksPopped = 0;
-				while (!waitingPlayroomVRStacks.empty() && stacksPopped < MAX_MISCELLANEOUS_STACKS_TO_TRY) {
+				auto playroomStacksPopped = 0;
+				while (!waitingPlayroomVRStacks.empty() && playroomStacksPopped < MAX_MISCELLANEOUS_STACKS_TO_TRY) {
 					stacksToResume.push_back(waitingPlayroomVRStacks.front());
 					waitingPlayroomVRStacks.pop();
 					--totalSuspendedStacks;
-					stacksPopped++;
+					playroomStacksPopped++;
 				}
 			}
 		}

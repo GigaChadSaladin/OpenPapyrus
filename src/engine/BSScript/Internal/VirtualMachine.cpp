@@ -805,7 +805,7 @@ namespace Engine::BSScript::Internal
 	void VirtualMachine::CalculateFullReloadList(BSTSet<BSFixedString>& a_changedClasses, BSScrapArray<BSFixedString>& a_reloadList) const
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
-		BSSpinLockGuard  lock(typeInfoLock);
+		BSSpinLockGuard  typeInfoGuard(typeInfoLock);
 
 		ReloadListBuilder builder(*this, &objectTypeMap, a_changedClasses, a_reloadList);
 		builder.BuildNodeTable();

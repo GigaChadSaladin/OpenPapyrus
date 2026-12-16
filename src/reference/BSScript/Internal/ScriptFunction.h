@@ -5,7 +5,6 @@ namespace Source::BSScript::Internal
 	class VirtualMachine;
 	using namespace RE;
 	using namespace BSScript;
-	using namespace Internal;
 
 	struct ScriptFunctionData
 	{

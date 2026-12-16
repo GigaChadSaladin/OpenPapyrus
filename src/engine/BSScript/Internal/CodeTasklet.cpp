@@ -152,14 +152,14 @@ namespace Engine::BSScript::Internal
 		switch (opCode) {
 		case OpCode::kCALLMETHOD:
 		{
-			argCount = instructionReader.readRawBits(9);
+			argCount = static_cast<std::uint32_t>(instructionReader.readRawBits(9));
 			a_callType = CallType::kMember;
 			readNameAndObject();
 			break;
 		}
 		case OpCode::kCALLPARENT:
 		{
-			argCount = instructionReader.readRawBits(9);
+			argCount = static_cast<std::uint32_t>(instructionReader.readRawBits(9));
 			a_callType = CallType::kMember;
 			result = nameArg.ReadFromBitStream(instructionReader, localVarBitCount, memberVarBitCount);
 			a_obj = topFrame->self;
@@ -169,7 +169,7 @@ namespace Engine::BSScript::Internal
 		}
 		case OpCode::kCALLSTATIC:
 		{
-			argCount = instructionReader.readRawBits(9);
+			argCount = static_cast<std::uint32_t>(instructionReader.readRawBits(9));
 			a_callType = CallType::kStatic;
 			a_obj = Variable();
 
@@ -1106,7 +1106,7 @@ namespace Engine::BSScript::Internal
 
 	void CodeTasklet::HandleJMP(BSBitReader& reader) const
 	{
-		const std::uint64_t relativeJumpValue = reader.readRawBits(jumpBitCount);
+		const auto relativeJumpValue = static_cast<std::uint32_t>(reader.readRawBits(jumpBitCount));
 		reader.seek(instructionDataStart, relativeJumpValue);
 	}
 
@@ -1116,7 +1116,7 @@ namespace Engine::BSScript::Internal
 		auto       value = Variable();
 		const bool resolved = arg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
-		const std::uint64_t jumpAmount = reader.readRawBits(jumpBitCount);
+		const auto jumpAmount = static_cast<std::uint32_t>(reader.readRawBits(jumpBitCount));
 
 		if (resolved && ConvertArgumentToVariable(arg, value)) {
 			if (value.IsTruthyValue()) {
@@ -1131,7 +1131,7 @@ namespace Engine::BSScript::Internal
 		auto       value = Variable();
 		const bool resolved = arg.ReadFromBitStream(reader, localVarBitCount, memberVarBitCount);
 
-		const std::uint64_t jumpAmount = reader.readRawBits(jumpBitCount);
+		const auto jumpAmount = static_cast<std::uint32_t>(reader.readRawBits(jumpBitCount));
 
 		if (resolved && ConvertArgumentToVariable(arg, value)) {
 			if (!value.IsTruthyValue()) {
@@ -1919,7 +1919,7 @@ namespace Engine::BSScript::Internal
 
 			if (instructionsStart) {
 				// TODO: This narrow conversion for jumpBitCount is odd, worth validating
-				this->jumpBitCount = topOwningFunction->instructions.jumpTargetBitCount;
+				this->jumpBitCount = static_cast<std::int8_t>(topOwningFunction->instructions.jumpTargetBitCount);
 				this->localVarBitCount = topOwningFunction->instructions.localVariableBitCount;
 				this->memberVarBitCount = topOwningFunction->instructions.memberVariableBitCount;
 				this->instructionDataBitCount = topOwningFunction->instructions.numInstructionBits;

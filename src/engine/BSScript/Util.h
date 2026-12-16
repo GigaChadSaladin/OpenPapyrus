@@ -4,6 +4,14 @@
 // Helper logic for common Skyrim patterns
 
 #undef FormatMessage
+
+// Format string checks, MSVC has no equivalent
+#ifdef __clang__
+#	define PRINTF_FORMAT(a_format, a_args) __attribute__((format(printf, a_format, a_args)))
+#else
+#	define PRINTF_FORMAT(a_format, a_args)
+#endif
+
 namespace Engine::BSScript
 {
 	class IVirtualMachine;
@@ -11,10 +19,10 @@ namespace Engine::BSScript
 
 	void FormatMessage(const char* a_message, RE::BSScript::ErrorLogger::Severity a_severity, char* a_out, std::uint32_t a_maxSize);
 
-	__attribute__((format(printf, 4, 5)))
+	PRINTF_FORMAT(4, 5)
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, const RE::BSTSmartPointer<RE::BSScript::Stack>& a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...);
 
-	__attribute__((format(printf, 4, 5)))
+	PRINTF_FORMAT(4, 5)
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...);
 
 	void FormatAndPostErrorNoStack(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...);
