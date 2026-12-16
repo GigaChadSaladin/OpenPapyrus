@@ -200,8 +200,12 @@ therefore resolve about one per frame, and the polling itself costs CPU.
   keeps the vanilla behavior. The resume itself runs outside the manager's lock, so it may re-park.
 - **Sweep.** `ProcessResumeQueue` ends with `SuspendedStackManager::Update`, which checks every parked object and retries
   the polling list. Releases that never raise an event are found here: latent natives (the game's and other plugins') that call
-  `SetWaitingForLatent`, a pending reset being unlocked, and an initialization that finished outside a function return. They
+  `SetWaitingForLatent`, results delivered through `ReturnFromLatent` (see below), a pending reset being unlocked, and an
+  initialization that finished outside a function return. They
   cost up to a frame, as in vanilla. The sweep has no budget, its cost scales with the number of parked objects.
+- **No wakes from `ReturnFromLatent`.** The game and plugins call it from other threads, some while holding their own locks, and
+  it holds `runningStacksLock` itself. A waiter resumed there could run its native under all of those locks, so it passes
+  `a_wakeWaiters` false to `AttemptFunctionReturn` and leaves the freed objects to the sweep.
 - **Wake depth limit.** A woken stack whose call completes at once frees the object again and wakes the next waiter from inside its resume, so a long queue
   could nest as deep as it is long. Wakes nest at most 50 deep per thread; waiters past that stay parked and the `Update` sweep resumes them (one per free
   object per frame, the same pace as before the events existed). That is up to 50 stacks resumed from one event in the extreme case, against one per frame in vanilla.

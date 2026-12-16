@@ -1470,7 +1470,8 @@ namespace Engine::BSScript::Internal
 		stack->state = Stack::State::kRunning;
 		stack->returnValue = a_val;
 
-		AttemptFunctionReturn(stack, true, false);
+		// DIVERGENCE: Do not wake waiters here, the caller's locks and `runningStacksLock` may be held. The `Update` sweep wakes them
+		AttemptFunctionReturn(stack, true, false, false);
 	}
 
 	ErrorLogger*           VirtualMachine::GetErrorLogger() { return errorLogger; }
@@ -2558,7 +2559,7 @@ namespace Engine::BSScript::Internal
 		return FunctionCallStatus::kStalled;
 	}
 
-	bool VirtualMachine::AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets)
+	bool VirtualMachine::AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets, bool a_wakeWaiters)
 	{
 		TLSTaskFlagGuard guard(TLSTaskFlagGuard::unk14);
 
@@ -2619,6 +2620,10 @@ namespace Engine::BSScript::Internal
 		// DIVERGENCE: TaskletManager holds the suspended stacks that are waiting for a specific object to become claimable
 		// This scope exit allows all object lock events to notify after a function call or return completes, regardless of the result
 		const stl::scope_exit notifyFreeObjects{ [&]() noexcept {
+			if (!a_wakeWaiters) {
+				return;  // The `Update` sweep finds the free objects
+			}
+
 			// Notify on any free locks after the function return completes for all cases
 			if (suspendedStackManager.GetCurrentSuspendedStackCount() != 0 && topSelfObj != nullptr && topSelfObj->GetOwningStack() == nullptr && !topSelfObj->IsPendingReset()) {
 				suspendedStackManager.OnObjectFree(topSelfObj, a_callingFromTasklets);

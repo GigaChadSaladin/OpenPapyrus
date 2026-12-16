@@ -260,7 +260,7 @@ namespace Engine::BSScript::Internal
 
 		FunctionCallStatus AttemptFunctionCall(BSTSmartPointer<Stack>& a_stack, const BSTSmartPointer<IFuncCallQuery>& a_query, bool a_callingFromTasklets);  // 0x1261CB0
 
-		bool AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets);  // 0x1262760
+		bool AttemptFunctionReturn(const BSTSmartPointer<Stack>& a_stack, bool a_frameCompleted, bool a_callingFromTasklets, bool a_wakeWaiters = true);  // 0x1262760
 
 		// ----------------------------------------- New methods ---------------------------------------------- //
 		void AttemptStackResume(SuspendedStack& a_suspendedStack, bool a_callingFromTasklets);
