@@ -2638,9 +2638,11 @@ namespace Engine::BSScript::Internal
 			return popAndResume();
 		}
 
-		if (a_callingFromTasklets) {
+		// DIVERGENCE: Queued returns always pop a frame, which would be the caller's when the call was aborted. Suspend those instead
+		if (a_callingFromTasklets && a_frameCompleted) {
 			QueueReturn(a_stack);
 		} else {
+			// Another thread can resume the stack once it is parked, do not touch it afterwards
 			a_stack->state = a_frameCompleted ? Stack::State::kWaitingOnOtherStackForReturn : Stack::State::kWaitingOnOtherStackForReturnNoPop;
 			SuspendStack(a_stack, nullptr, { .reason = callerReady ? SuspendReason::kObjectFree : SuspendReason::kObjectInit, .object = stackFrameSelfObj });
 		}

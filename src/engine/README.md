@@ -225,8 +225,21 @@ sorts them back).
 - **Handoff, not holder.** The change removes the polling and the idle gap after a release. A holder that itself needs frames
   to make progress (non-tasklet natives, latent calls) still hands the lock over at that pace.
 - **First waiter.** A call or return that fails on a worker still goes through the VM's message queue, and registers on the next
-  `Update`. A lock released before that has nobody parked to wake, so the first waiter of a burst can still wait a frame.
+  `Update` (except the return of an [aborted call](#aborted-calls-on-a-worker), which is parked right away). A lock released before that has nobody parked to wake, so the first waiter of a burst can still wait a frame.
 - **Lifetime.** Parked stacks and their objects are strongly referenced by the manager until they resume.
+
+### Aborted calls on a worker
+
+Code: the end of `AttemptFunctionReturn` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** a call that is aborted before its frame is pushed (method not found, bad arguments, and so on) returns `None` to the
+caller with `a_frameCompleted` false, so that no frame is popped. When the caller's object cannot be locked at that moment and the
+call came from a tasklet, the return is queued as a function message. Queued returns are always processed with
+`a_frameCompleted` true, so the *caller's* frame is popped instead, and the rest of the calling function silently never runs.
+
+**Engine:** only completed frames use the message queue. The return of an aborted call is parked in the `SuspendedStackManager` as
+`kWaitingOnOtherStackForReturnNoPop`, the state the update path already uses for this case, and the caller continues once its
+object is free.
 
 ### Update window
 
