@@ -454,6 +454,19 @@ converted to), for arrays the array type, otherwise the variable type.
 found. The received types are read when validation exits, so a `None` argument that was already converted to a typed `None`
 for an object parameter is listed as that parameter's type.
 
+### Missing functions and parents
+
+Code: `DispatchStaticCall` and `AttemptFunctionCall` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** two lookups are used without checking them, and crash the game when they find nothing:
+- `DispatchStaticCall` (how the game and plugins call a global function) calls the function it looked up, even when the class has no
+  such function. A class that failed to link behaves the same on every call after the first.
+- The error messages of `AttemptFunctionCall` print the name of the object's type, even when the type is missing. That is the case
+  for a parent call from a script without a parent.
+
+**Engine:** `DispatchStaticCall` logs "Static function X not found on object Y, call ignored." and returns false. The error messages
+print `<unknown object>` for a missing type, and the call returns `None` like any other failed call.
+
 ### Stack ID 0 reserved
 
 Code: `CreateStack` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).

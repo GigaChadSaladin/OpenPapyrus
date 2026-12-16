@@ -1268,9 +1268,12 @@ namespace Engine::BSScript::Internal
 
 		BSTSmartPointer<IFunction> method = nullptr;
 
-		// NOTE: Skyrim does not check the lookup result or method not being nullptr.
-		// This seems like a real oversight/bug, but keeping as-is to match Skyrim
+		// DIVERGENCE: Skyrim does not check the lookup result and crashes when the function is not found
 		type->LookupStaticFunction(a_fnName, method, true);
+		if (method == nullptr) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Static function %s not found on object %s, call ignored.", a_fnName.c_str(), a_className.c_str());
+			return false;
+		}
 		if (method->GetIsEmpty()) {
 			// Method is empty/stub, call with None result
 			if (a_result != nullptr) {
@@ -2302,6 +2305,10 @@ namespace Engine::BSScript::Internal
 			a_stack->returnValue = Variable();
 			return AttemptFunctionReturn(a_stack, false, a_callingFromTasklets) ? FunctionCallStatus::kComplete : FunctionCallStatus::kStalled;
 		};
+		// DIVERGENCE: Skyrim crashes in its error messages when the type is null
+		const auto typeName = [&] {
+			return objectTypeInfo != nullptr ? objectTypeInfo->GetName() : "<unknown object>";
+		};
 		// ---------------- Guard checks before calling function -----------------------------
 
 		// DIVERGENCE: Early-return when stack depth hits over 2000 frames
@@ -2340,7 +2347,7 @@ namespace Engine::BSScript::Internal
 
 		// Check 3: Call on invalid object
 		if (!selfIsNull && !functionSelf.GetObject()->valid) {
-			FormatAndPostError(errorLogger, a_stack, Severity::kError, "%s.%s() being called on an invalid object, aborting function call", objectTypeInfo->GetName(), fnName.c_str());
+			FormatAndPostError(errorLogger, a_stack, Severity::kError, "%s.%s() being called on an invalid object, aborting function call", typeName(), fnName.c_str());
 			return failCall();
 		}
 
@@ -2412,7 +2419,7 @@ namespace Engine::BSScript::Internal
 		case IFuncCallQuery::CallType::kMember:
 			{
 				if (!GetMemberMethod(objectTypeInfo, fnName, functionSelf.GetObject()->currentState, targetTypeInfo, function)) {
-					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Method %s not found on %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
+					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Method %s not found on %s. Aborting call and returning None", fnName.c_str(), typeName());
 					return abortCall();
 				}
 				functionSelf.SetObject(functionSelf.GetObject(), targetTypeInfo->GetRawType());
@@ -2420,10 +2427,12 @@ namespace Engine::BSScript::Internal
 			}
 		case IFuncCallQuery::CallType::kStatic:
 			{
-				objectTypeInfo->LookupStaticFunction(fnName, function, true);
+				if (objectTypeInfo != nullptr) {
+					objectTypeInfo->LookupStaticFunction(fnName, function, true);
+				}
 
 				if (function == nullptr) {
-					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Static function %s not found on object %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
+					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Static function %s not found on object %s. Aborting call and returning None", fnName.c_str(), typeName());
 					return abortCall();
 				}
 				break;
@@ -2433,7 +2442,7 @@ namespace Engine::BSScript::Internal
 			{
 				PropertyTypeInfo propertyTypeInfo{};
 				if (objectTypeInfo == nullptr || !objectTypeInfo->GetPropertyInfo(fnName.c_str(), targetTypeInfo, propertyTypeInfo)) {
-					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s not found on %s. Aborting call and returning None", fnName.c_str(), objectTypeInfo->GetName());
+					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s not found on %s. Aborting call and returning None", fnName.c_str(), typeName());
 					return abortCall();
 				}
 				functionSelf.SetObject(functionSelf.GetObject(), targetTypeInfo->GetRawType());
@@ -2446,7 +2455,7 @@ namespace Engine::BSScript::Internal
 
 				if (function == nullptr) {
 					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Property %s for property %s not found on %s. Aborting call and returning None",
-						callType == IFuncCallQuery::CallType::kGetter ? "getter" : "setter", fnName.c_str(), objectTypeInfo->GetName());
+						callType == IFuncCallQuery::CallType::kGetter ? "getter" : "setter", fnName.c_str(), typeName());
 
 					return abortCall();
 				}
@@ -2537,7 +2546,7 @@ namespace Engine::BSScript::Internal
 				}
 			case IMemoryPagePolicy::AllocationStatus::kFailed:
 				{
-					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to push new stack frame to call %s.%s()", objectTypeInfo->GetName(), fnName.c_str());
+					FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to push new stack frame to call %s.%s()", typeName(), fnName.c_str());
 					return abortCall();
 				}
 			case IMemoryPagePolicy::AllocationStatus::kOutOfMemory:
