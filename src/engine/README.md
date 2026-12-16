@@ -485,6 +485,20 @@ would make the original believe it is the clone and run the clone's branch.
 `CreateStack`). The IDs of stacks created after a reset are shifted by one compared with vanilla; nothing stores or relies on
 specific IDs other than the save, which records whatever IDs exist.
 
+### Thawing after a save or load
+
+Code: `AttemptStackThaw` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
+
+**Vanilla:** a frozen stack must take its object's lock again before it runs. When another stack holds that lock, the function still
+reports success, so `ProcessResumeQueue` removes the stack from the frozen list without resuming it, and the script never runs again.
+Stacks that do thaw keep `freezeState` at `kFrozen`.
+
+**Engine:**
+- A stack that cannot take the lock stays in the frozen list and is retried on the next `Update`. Object locks are not restored by a
+  load and the workers start running thawed stacks while the rest are still being thawed, so this is easier to hit here than in vanilla.
+- A thawed stack is set back to `kUnfrozen`. Vanilla only ever checks for `kFreezing`, but the
+  [final return on a worker](#tasklet-decoupling) and `PapyrusVM.ShallowClone` check for a frozen stack too.
+
 ### VR playroom parking
 
 **VR builds only** (`ENABLE_SKYRIM_VR`). Code: `VR::IsPlayroomActive` / `ResetPlayroomEntered` in [`VRPlayroom.cpp`](VRPlayroom.cpp),

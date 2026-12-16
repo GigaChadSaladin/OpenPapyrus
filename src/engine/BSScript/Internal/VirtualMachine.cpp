@@ -2943,14 +2943,20 @@ namespace Engine::BSScript::Internal
 			stackLockClaimed = topSelf.GetObject()->TryLockToStack(a_frozenStack.get());
 		}
 
-		if (stackLockClaimed) {
-			if (a_frozenStack->owningTasklet == nullptr) {
-				FormatAndPostErrorNoStack(errorLogger, Severity::kError, "Unable to thaw stack (missing tasklet information)");
-			} else {
-				a_frozenStack->owningTasklet->resumeReason = RE::BSScript::Internal::CodeTasklet::ResumeReason::kRetryInstruction;
+		// DIVERGENCE: Skyrim reports the stack as thawed here, which loses it. Keep it in the frozen list and retry next `Update`
+		if (!stackLockClaimed) {
+			return false;
+		}
 
-				PushTask(reinterpret_cast<CodeTasklet*>(a_frozenStack->owningTasklet.get()));
-			}
+		// DIVERGENCE: Skyrim leaves the stack marked as frozen. Set before the push, a worker can run it right away
+		a_frozenStack->freezeState = Stack::FreezeState::kUnfrozen;
+
+		if (a_frozenStack->owningTasklet == nullptr) {
+			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "Unable to thaw stack (missing tasklet information)");
+		} else {
+			a_frozenStack->owningTasklet->resumeReason = RE::BSScript::Internal::CodeTasklet::ResumeReason::kRetryInstruction;
+
+			PushTask(reinterpret_cast<CodeTasklet*>(a_frozenStack->owningTasklet.get()));
 		}
 
 		return true;
