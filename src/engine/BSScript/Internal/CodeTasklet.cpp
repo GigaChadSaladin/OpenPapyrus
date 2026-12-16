@@ -71,8 +71,10 @@ namespace
 				return -1;
 			}
 
-			BSSpinLockGuard leftGuard(leftArray->getLock());
-			BSSpinLockGuard rightGuard(rightArray->getLock()); // released first, as in the engine
+			// DIVERGENCE: Lock in address order, so `a == b` and `b == a` on two stacks cannot deadlock
+			const bool      leftFirst = std::less{}(leftArray.get(), rightArray.get());
+			BSSpinLockGuard firstGuard((leftFirst ? leftArray : rightArray)->getLock());
+			BSSpinLockGuard secondGuard((leftFirst ? rightArray : leftArray)->getLock());
 
 			std::int32_t result = 0;
 			for (std::uint32_t i = 0; i < leftArray->size() && result == 0; ++i) {

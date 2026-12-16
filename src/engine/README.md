@@ -389,6 +389,15 @@ work does not depend on this change.
   None exists yet.
 - Cheap natives now cost an update thread hop and a share of the frame's update budget, even when they would be safe on a worker.
 
+### Array comparison lock order
+
+Code: `CompareVariables` in [`CodeTasklet.cpp`](BSScript/Internal/CodeTasklet.cpp).
+
+**Vanilla:** comparing two arrays locks the left one, then the right one. Two stacks comparing the same arrays in opposite order
+(`a == b` and `b == a`) can each take one lock and wait for the other forever, which hangs the game.
+
+**Engine:** the two locks are taken in address order, so every thread takes them in the same order. The comparison is unchanged.
+
 ### Missing type references
 
 Code: `ConvertVariableType` in [`LinkerProcessor.cpp`](BSScript/LinkerProcessor.cpp).

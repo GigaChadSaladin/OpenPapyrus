@@ -109,6 +109,9 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     The engine locks the array that contains the element, so stores and reads use the same lock. See the
     [engine README](src/engine/README.md#array-element-stores).
 \n
+- **Array comparisons cannot deadlock.** In vanilla, two scripts comparing the same two arrays in opposite order can each hold one
+    array's lock and wait for the other forever. The engine always locks them in the same order. See the
+    [engine README](src/engine/README.md#array-comparison-lock-order).
 - **Round-robin cleanup keeps going after an erase.** In vanilla, the per-frame sweeps that release detached objects and unreferenced
     arrays stop after a single erase when it happens at the starting position, so a backlog drains at about one entry per frame and the
     rest of the cleanup budget goes unused (the bug the GC Bug Fix mod patches). The engine examines every entry that was present at the
