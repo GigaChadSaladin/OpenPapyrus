@@ -742,7 +742,8 @@ namespace Engine::BSScript::Internal
 				const std::int32_t leftValue = leftVar.GetSInt();
 				const std::int32_t rightValue = rightVar.GetSInt();
 
-				destinationVar.SetSInt(leftValue / rightValue);
+				// DIVERGENCE: INT_MIN / -1 crashes Skyrim, wrap around instead
+				destinationVar.SetSInt(rightValue == -1 ? static_cast<std::int32_t>(0u - static_cast<std::uint32_t>(leftValue)) : leftValue / rightValue);
 
 				StoreVariable(destinationArg, destinationVar, false, false, 0);
 			}
@@ -803,7 +804,8 @@ namespace Engine::BSScript::Internal
 				const std::int32_t leftValue = leftVar.GetSInt();
 				const std::int32_t rightValue = rightVar.GetSInt();
 
-				destinationVar.SetSInt(leftValue % rightValue);
+				// DIVERGENCE: INT_MIN % -1 crashes Skyrim, the remainder is always 0
+				destinationVar.SetSInt(rightValue == -1 ? 0 : leftValue % rightValue);
 
 				StoreVariable(destinationArg, destinationVar, false, false, 0);
 			}

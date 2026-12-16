@@ -122,6 +122,16 @@ reference to the array for the duration.
   pointer points into. This window is the same size as in vanilla and is not closed.
 - Other element writers, such as the array natives, are unchanged.
 
+### Integer division by -1
+
+Code: `HandleIDIV` and `HandleIMOD` in [`CodeTasklet.cpp`](BSScript/Internal/CodeTasklet.cpp).
+
+**Vanilla:** division by zero is checked, but `-2147483648 / -1` and `-2147483648 % -1` are not. The result does not fit in an int, the
+CPU raises the same exception as for a division by zero, and the game crashes.
+
+**Engine:** the division wraps around to `-2147483648`, as the other integer operations do, and the remainder is 0. All other results are
+unchanged.
+
 ### Stack depth cap
 
 Code: `AttemptFunctionCall` in [`VirtualMachine.cpp`](BSScript/Internal/VirtualMachine.cpp).
