@@ -20,7 +20,7 @@ namespace Engine
 		 * Checks under current conditions if a function can be invoked, or a delay is required to match vanilla
 		 * @param a_function function to check
 		 * @param a_stack stack the function calls under
-		 * @return true if the function should be delayed to retry later. False if the function can be invoked now
+		 * @return true if the stack should be delayed to retry later. False if the function the stack calls can be invoked now
 		 */
 		[[nodiscard]] bool IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack) const;
 
@@ -34,11 +34,17 @@ namespace Engine
 
 		void MarkUpdateStart();
 
-		void MarkUpdateEnd();
-
 	private:
+		// Set of stacks that called deferred logic in a given frame. These stacks are disallowed from making future calls for the remainder
+		// of the frame, to allow that deferred logic to complete normally before the script re-checks the game state. This prevents any logic
+		// that could read game state too early from breaking for single-script setups (OpenCustomMenu -> IsMenuOpen for example)
+		// Raw pointer to avoid atomics for performance, and the stack is only ever used for pointer comparison checks
+		std::unordered_set<Stack*> stacksCallingDeferredLogic{};
+
 		// List of objects called in a given update pass, by handle.
 		// Sensitive functions called to different handles are valid, but calls to the same object that are sensitive must delay
+		// While overblocking, this prevents potential cross-script breakages with game reading functions when logic is still deferred
+		// for an object
 		std::unordered_set<VMHandle> sensitiveObjectsCalled{};
 	};
 }

@@ -519,6 +519,12 @@ namespace Engine::BSScript::Internal
 
 		StatsEvent event{};
 
+
+		// DIVERGENCE: For compatibility, a helper is added that slows specific functions that are known to mistime when ran back-to-back
+		// The long term direction is to patch the individual functions to play nice with the speedups so scripts still have the expected end state
+		// See the `Compatibility` README
+		compatibilityHelper.MarkUpdateStart();
+
 		const auto updateStart = std::chrono::steady_clock::now();
 
 		{
@@ -539,14 +545,10 @@ namespace Engine::BSScript::Internal
 					freezeState = FreezeState::kNotFrozen;
 				}
 
+
 				// DIVERGENCE: Update window. Opens before any process loop runs, tasklet workers can hand natives over from here on. The message queue runs last
 				// and its tail serves them (see ProcessUpdateWindow). Nothing else waits on the workers, so the loops in between simply leave hand-overs pending
 				OpenUpdateWindow();
-
-				// DIVERGENCE: For compatibility, a helper is added that slows specific functions that are known to mistime when ran back-to-back
-				// The long term direction is to patch the individual functions to play nice with the speedups so scripts still have the expected end state
-				// See the `Compatibility` README
-				compatibilityHelper.MarkUpdateStart();
 
 				ProcessResetQueue(resetBudget);
 
@@ -557,8 +559,6 @@ namespace Engine::BSScript::Internal
 				ProcessObjectCleanup(objectCleanupBudget, event.detachedObjectCount);
 
 				ProcessMessageQueue(messageBudget, a_budget, updateStart, event.runningStacksCount, event.functionMsgCount);
-
-				compatibilityHelper.MarkUpdateEnd();
 
 				BSSpinLockGuard typeInfoGuard(typeInfoLock);
 

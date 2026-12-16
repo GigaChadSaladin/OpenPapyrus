@@ -6,52 +6,246 @@ using namespace RE;
 
 namespace
 {
-	std::vector<std::pair<BSFixedString, BSFixedString>>& GetPollingFunctions()
+
+	using DeferredFunctionTable = std::unordered_map<BSFixedString, std::unordered_set<BSFixedString>>;
+
+	// Every function that is known to be non-callableFromTasklets, and defers their logic. Such
+	// functions usually complete their logic later in the frame, but Open Papyrus's update window
+	// allows game readers to run right away, which would see the game state before the logic applies
+	// These functions are marked so any stack callers can run them in `Update`, but must wait a frame
+	// before reading any game state. We don't know every reader function for a given defer function, so all native calls wait to be conservative
+	//
+	// Anything not deferred, and does not call into deferred logic, will still run at full speed. Anything that calls into defer, or calls on objects that
+	// just had deferred logic executed, will get the vanilla frame wait. This should make any noted defer function work correctly for all existing scripts as-is
+	// TODO: Long-term, investigate one-by-one to take out of this list where possible.
+	// https://github.com/Nightfallstorm/OpenPapyrus/issues/5 <- Unit tests should also capture each function removed here to ensure script compatibility, changes
+	// should not be removed from this list without a backing unit test to verify compatibility
+	const DeferredFunctionTable& GetDeferredFunctions()
 	{
-		// These functions are known to be used for polling after calling starting logic
-		static std::vector<std::pair<BSFixedString, BSFixedString>> pollingFunctions{
-			{ "UI", "IsMenuOpen" },                              // Polling for opening menu
-			{ "Utility", "IsInMenuMode" },                       // Polling for opening menu (OpenInventory, ShowBarterMenu, Activate on a container)
-			{ "ObjectReference", "IsInDialogueWithPlayer" },     // Polling for dialogue to start after Activate on an actor
-			{ "ObjectReference", "GetAnimationVariableBool" },   // Polling for an animation to start after DrawWeapon, SheatheWeapon, SendAnimationEvent
-			{ "ObjectReference", "GetAnimationVariableInt" },    // Same as the Bool variant
-			{ "ObjectReference", "GetAnimationVariableFloat" },  // Same as the Bool variant
-			{ "ObjectReference", "GetOpenState" },               // Polling for a door to start moving after Activate
-			{ "Scene", "IsPlaying" }                             // Polling for a scene to start after Scene.Start
+		// NOTE: Some functions here may not truly be deferred, and would be safe to run already
+		// This is a pre-cautionary list from a single AI pass, with most functions not confirmed with real testing. This list is more
+		// cautious than needed by design. Long-term, each function will be thoroughly checked to see
+		// what better, targeted fix could be applied, or removed outright if it is truly safe
+		//
+		// Every entry is in one of three groups, marked inside each class:
+		//  - SKSE: read in the SKSE 2.3.1 source, queues its work and returns
+		//  - Verified: found to break scripts that poll for its result, or that run it back-to-back on one object (see the `Compatibility` README)
+		//  - Inferred: found by a shallow scan of every `papyrus::` native in the SE database. AI-scanned and inferred. This doesn't outright confirm a specific function needs to be here
+
+		// This table is not auto-formatted. It looks really weird to read under current formatting rules
+		static const DeferredFunctionTable table{
+			{ "Actor", {
+				// SKSE: task queue (runs in `BSTaskPool::ProcessTasks`, later in the frame)
+				"RegenerateHead",            // Head regeneration is queued
+				"ChangeHeadPart",            // Head part list changes now, the loaded mesh is queued
+				"ReplaceHeadPart",           // Queued
+				"UpdateWeight",              // Queues a NiNode update, and the weight change is queued
+				"SetExpressionPhoneme",      // Queued
+				"SetExpressionModifier",     // Queued
+				"ResetExpressionOverrides",  // Queued
+				"QueueNiNodeUpdate",         // Game-side flag, applied next frame
+
+				// Verified: start something the game finishes later, polled with `UI.IsMenuOpen`, `Utility.IsInMenuMode` or `GetAnimationVariable*`
+				"OpenInventory",   // Opens the menu
+				"ShowBarterMenu",  // Opens the menu (also queues a UI message in the scan)
+				"DrawWeapon",      // Starts the draw animation
+				"SheatheWeapon",   // Starts the sheathe animation
+
+				// Verified: `RemoveSpell` only queues its removal (task pool, also in the scan) while `AddSpell` applies at once, so a back-to-back pair loses
+				// the add. Perks and equip natives pair the same way on one object
+				"RemoveSpell",
+				"AddSpell",
+				"RemovePerk",
+				"AddPerk",
+				"EquipItem",
+				"UnequipItem",
+				"UnequipItemSlot",
+				"UnequipAll",
+
+				// Inferred: queued as a VM functor
+				"AttachAshPile",
+				"MoveToPackageLocation",
+				"Resurrect",
+
+				// Inferred: can queue on the task pool, with immediate or fallback paths
+				"DispelSpell",
+				"SetEyeTexture",
+				"StartCombat",
+
+				// Inferred: queued UI message
+				"ShowGiftMenu"
+			} },
+			{ "Game", {
+				// SKSE: task queue and request flags
+				"UpdateTintMaskColors",  // Queued
+				"UpdateHairColor",       // Queued
+				"SaveGame",              // Request flag, the save happens later in the main loop
+				"LoadGame",              // Request flag, the load happens later in the main loop
+
+				// Inferred: queued as a VM functor
+				"AddHavokBallAndSocketConstraint",
+				"RemoveHavokConstraints",
+
+				// Inferred: can queue on the task pool
+				"ClearTempEffects",
+
+				// Inferred: save request submitted to the save manager, completion not traced
+				"RequestSave",
+				"RequestAutosave",
+
+				// Inferred: queued UI message, the menu opens later
+				"ShowRaceMenu",
+				"ShowLimitedRaceMenu",
+				"ShowTitleSequenceMenu",
+				"HideTitleSequenceMenu",
+				"ShowTrainingMenu",
+				"StartTitleSequence",
+				"QuitToMainMenu"
+			} },
+			{ "ObjectReference", {
+				// SKSE: task queue
+				"SetHarvested",  // Flag is set now, the harvest model update is queued
+
+				// Verified: starts a menu (container), dialogue (actor), door movement or furniture use, polled with `UI.IsMenuOpen`, `Utility.IsInMenuMode`,
+				// `IsInDialogueWithPlayer` or `GetOpenState`
+				"Activate",
+
+				// Inferred: queued as a VM functor instead of completing in the call. Part of the work can still run inline, and `DisableNoWait` and
+				// `EnableNoWait` queue as well, "NoWait" does not mean synchronous
+				"ForceAddRagdollToWorld",
+				"ForceRemoveRagdollFromWorld",
+				"TetherToHorse",
+				"AddItem",
+				"ApplyHavokImpulse",
+				"DamageObject",
+				"Delete",  // Also has a task pool branch
+				"Disable",
+				"DisableNoWait",
+				"DropObject",
+				"Enable",
+				"EnableNoWait",
+				"MoveTo",
+				"MoveToInteractionLocation",
+				"MoveToMyEditorLocation",
+				"MoveToNode",
+				"RemoveItem",
+				"Reset",
+				"SetAngle",
+				"SetMotionType",
+				"SetPosition",
+				"SetScale",
+
+				// Inferred: can queue on the task pool, with inline paths. `Lock` changes the lock data inline and can queue related reference work
+				"Lock",
+				"PlayTerrainEffect",
+				"PushActorAway",
+
+				// Inferred: changes the marker state inline, queues the HUD notification
+				"AddToMap"
+			} },
+			{ "Scene", {
+				// Verified: scene start is polled with `Scene.IsPlaying`
+				"Start",
+				"Stop" // Unverified, but added to pair with `Start` to be safe
+			} },
+			{ "Debug", {
+				// Verified: starts an animation, polled with `GetAnimationVariable*`.
+				"SendAnimationEvent",
+
+				// Inferred: queued UI message
+				"MessageBox"
+			} },
+			{ "Message", {
+				// Inferred: queued UI message
+				"Show"
+			} },
+			{ "Keyword", {
+				// Inferred: story event appended to the story manager's pending list, consumer timing not traced
+				"SendStoryEvent",
+				"SendStoryEventAndWait"
+			} },
+			{ "Quest", {
+				// Inferred: inline state change, and on some paths a story manager pending list insertion
+				"Reset",
+				"SetCurrentStageID",
+				"Start"
+			} },
+			{ "Scroll", {
+				// Inferred: queued as a VM functor
+				"Cast"
+			} },
+			{ "Spell", {
+				// Inferred: queued as a VM functor
+				"Cast",
+				"RemoteCast"
+			} },
+			{ "Faction", {
+				// Inferred: queued as a VM functor
+				"SendPlayerToJail"
+			} },
+			{ "Weapon", {
+				// Inferred: can queue on the task pool, the native also picks a direct firing path
+				"Fire"
+			} },
+			{ "Weather", {
+				// Inferred: can queue on the task pool
+				"ForceActive"
+			} },
+			{ "Cell", {
+				// Inferred: the game warns that resetting a loaded or buffered cell is postponed. Full timing not resolved
+				"Reset"
+			} },
+			{ "NetImmerse", {
+				// SKSE: task queue. The transform is written now, the world data refresh is queued
+				"SetNodeLocalPositionX",
+				"SetNodeLocalPositionY",
+				"SetNodeLocalPositionZ",
+				"SetNodeLocalPosition",
+				"SetNodeLocalRotationEuler",
+				"SetNodeLocalRotationMatrix",
+				"SetNodeScale"
+			} },
+			{ "UI", {
+				// SKSE: UI queue (runs in `UIManager::ProcessCommands`) and UI messages
+				"InvokeBool",
+				"InvokeInt",
+				"InvokeFloat",
+				"InvokeString",
+				"InvokeBoolA",
+				"InvokeIntA",
+				"InvokeFloatA",
+				"InvokeStringA",
+				"InvokeForm",
+				"OpenCustomMenu",  // Queues a menu message, polled with `UI.IsMenuOpen` (also verified from a script that broke)
+				"CloseCustomMenu"  // Queues a menu message
+			} },
+			{ "UICallback", {
+				// SKSE: queues the callback on the UI queue
+				"Send"
+			} },
+			{ "Input", {
+				// SKSE: buffered DirectInput events, consumed on the next input poll
+				"TapKey",
+				"HoldKey",
+				"ReleaseKey"
+			} },
+
+			// SKSE: each registered handler is queued as a new VM event
+			{ "ModEvent", { "Send" } },
+			{ "Form", { "SendModEvent" } },
+			{ "Alias", { "SendModEvent" } },
+			{ "ActiveMagicEffect", { "SendModEvent" } }
 		};
 
-		return pollingFunctions;
+		return table;
 	}
 
-	std::vector<std::pair<BSFixedString, BSFixedString>>& GetTimeSensitiveFunctions()
+	[[nodiscard]] bool IsDeferredFunction(const BSScript::IFunction* a_function)
 	{
-		// These functions behave wrongly when their pairs run back-to-back (remove/add spell, remove/add perk)
-		// See README. For simplicity and overkill safety, *any* of these calls blocks the others for the current frame, even though
-		// vanilla blocks by the specific Actor
-		static std::vector<std::pair<BSFixedString, BSFixedString>> timeSensitiveFunctions{
-			{ "Actor", "RemoveSpell" },
-			{ "Actor", "AddSpell" },
-			{ "Actor", "RemovePerk" },
-			{ "Actor", "AddPerk" },
-			{ "Actor", "EquipItem" },
-			{ "Actor", "UnequipItem" },
-			{ "Actor", "UnequipItemSlot" },
-			{ "Actor", "UnequipAll" }
-		};
+		const auto& table = GetDeferredFunctions();
 
-		return timeSensitiveFunctions;
-	}
-
-	std::vector<std::pair<BSFixedString, BSFixedString>>& GetMiscellaneousDelayFunctions()
-	{
-		static std::vector<std::pair<BSFixedString, BSFixedString>> functions{
-			// Animation event ran a frame later than the frame `OnAnimationEvent` was queued, which is fast enough
-			// to effectively cancel this event. Keep out of the update window to compensate. This single-frame delay
-			// matches vanilla behavior under synthetic tests
-			{ "Debug", "SendAnimationEvent" },
-		};
-
-		return functions;
+		const auto classIt = table.find(a_function->GetObjectTypeName());
+		return classIt != table.end() && classIt->second.contains(a_function->GetName());
 	}
 }
 
@@ -59,87 +253,54 @@ namespace Engine
 {
 	bool CompatibilityHelper::IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack) const
 	{
-		if (!a_function->GetIsNative()) {
+		if (stacksCallingDeferredLogic.empty() && sensitiveObjectsCalled.empty()) {
+			return false;
+		}
+
+		if (!a_function->GetIsNative() || a_function->CanBeCalledFromTasklets()) {
 			// All script function calls are fully compatible
+			// Tasklet natives are OK from a general concept, but it is not confirmed if any tasklet native could
+			// read a part of game state that a non-tasklet defers in an unexpected way
 			return false;
 		}
 
-		const auto& className = a_function->GetObjectTypeName();
-		const auto& fnName = a_function->GetName();
-
-		const bool isPollingFunction = std::ranges::any_of(GetPollingFunctions(), [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
-			return a_pair.first == className && a_pair.second == fnName;
-		});
-
-		if (isPollingFunction) {
+		if (stacksCallingDeferredLogic.contains(a_stack.get())) {
+			// The stack must wait until the next frame to keep running, so the deferred logic completes
 			return true;
 		}
 
-		const bool isMiscellaneousDelayFunction = std::ranges::any_of(GetMiscellaneousDelayFunctions(), [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
-			return a_pair.first == className && a_pair.second == fnName;
-		});
+		if (!sensitiveObjectsCalled.empty()) {
+			const auto object = a_stack->top->self.IsObject() ? a_stack->top->self.GetObject() : nullptr;
 
-		if (isMiscellaneousDelayFunction) {
-			return true;
-		}
-
-		if (a_function->GetIsStatic()) {
-			// Sensitive functions are all non-statics, no need to check further
-			return false;
-		}
-
-		const bool isSensitiveFunction = std::ranges::any_of(GetTimeSensitiveFunctions(), [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
-			return a_pair.first == className && a_pair.second == fnName;
-		});
-
-		if (isSensitiveFunction) {
-			const auto selfObject = a_stack->top->self.GetObject();
-
-			if (selfObject == nullptr) {
-				return false;
-			}
-
-			if (sensitiveObjectsCalled.contains(selfObject->GetHandle())) {
-				// A sensitive function already ran on the object this update, delay the others to the next update
-				return true;
+			if (object != nullptr) {
+				if (sensitiveObjectsCalled.contains(object->GetHandle())) {
+					// A different stack called a deferred function on a sensitive object. This stack must wait for that defer to finish
+					return true;
+				}
 			}
 		}
+
 
 		return false;
 	}
 
 	void CompatibilityHelper::NoteFunctionCall(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack)
 	{
-		if (!a_function->GetIsNative() || a_function->GetIsStatic()) {
-			// Non-natives and statics currently are not worth nothing for anything, return early
-			return;
-		}
 
-		const auto& className = a_function->GetObjectTypeName();
-		const auto& fnName = a_function->GetName();
+		if (IsDeferredFunction(a_function)) {
+			stacksCallingDeferredLogic.insert(a_stack.get());
 
-		const bool isSensitiveFunction = std::ranges::any_of(GetTimeSensitiveFunctions(), [&](const std::pair<BSFixedString, BSFixedString>& a_pair) {
-			return a_pair.first == className && a_pair.second == fnName;
-		});
+			const auto object = a_stack->top->self.IsObject() ? a_stack->top->self.GetObject() : nullptr;
 
-		if (!isSensitiveFunction) {
-			return;
-		}
-
-		const auto object = a_stack->top->self.GetObject();
-
-		if (object != nullptr) {
-			sensitiveObjectsCalled.insert(object->GetHandle());
+			if (object != nullptr) {
+				sensitiveObjectsCalled.insert(object->GetHandle());
+			}
 		}
 	}
 
 	void CompatibilityHelper::MarkUpdateStart()
 	{
-		sensitiveObjectsCalled.clear();
-	}
-
-	void CompatibilityHelper::MarkUpdateEnd()
-	{
+		stacksCallingDeferredLogic.clear();
 		sensitiveObjectsCalled.clear();
 	}
 }
