@@ -3333,10 +3333,13 @@ namespace Engine::BSScript::Internal
 		}
 	}
 
-	// Only the update thread opens and closes the window, so the head is Closed() here
 	void VirtualMachine::OpenUpdateWindow()
 	{
-		updateRequests.store(nullptr, std::memory_order_release);
+		// Re-entrancy was shown to be possible in https://github.com/Nightfallstorm/OpenPapyrus/issues/26
+		// If the window was already left open by a different call, we will leave it open to avoid
+		// dropping real waiting requests
+		auto expected = UpdateWindow::Closed();
+		updateRequests.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
 	}
 
 	// Tasklet worker side. The callee frame is already pushed. Returns false (nothing pushed) when the window is closed
@@ -3415,6 +3418,9 @@ namespace Engine::BSScript::Internal
 	void VirtualMachine::CloseUpdateWindow()
 	{
 		auto request = updateRequests.exchange(UpdateWindow::Closed(), std::memory_order_acq_rel);
+		if (request == UpdateWindow::Closed()) {
+			return;  // already closed by a re-entrant Update, nothing pending
+		}
 
 		while (request != nullptr) {
 			const auto next = request->next;  // Read before the worker is released, `request` is gone once it sees kDone
@@ -3443,8 +3449,12 @@ namespace Engine::BSScript::Internal
 		std::uint32_t pauses = UpdateWindow::kMinPauses;
 
 		while (Clock::now() < deadline) {
-			// The window is open, so anything but nullptr is a list of requests. Look before taking, an exchange on the shared line would slow the pushes
-			if (updateRequests.load(std::memory_order_acquire) != nullptr) {
+			const auto head = updateRequests.load(std::memory_order_acquire);
+			if (head == UpdateWindow::Closed()) {
+				break;  // window was closed underneath this Update, likely re-entrant
+			}
+			// The window is open, so anything but nullptr/closed is a list of requests. Look before taking, an exchange on the shared line would slow the pushes
+			if (head != nullptr) {
 				ServeUpdateRequests(updateRequests.exchange(nullptr, std::memory_order_acq_rel));
 				lastServed = Clock::now();
 				pauses = UpdateWindow::kMinPauses;
