@@ -1,5 +1,6 @@
 #pragma once
 #include "RE/E/ErrorLogger.h"
+#include "RE/L/LogEvent.h"
 
 // Helper logic for common Skyrim patterns
 
@@ -18,6 +19,9 @@ namespace Engine::BSScript
 	constexpr auto FLOAT_MINIMUM = 0.0001f;
 
 	void FormatMessage(const char* a_message, RE::BSScript::ErrorLogger::Severity a_severity, char* a_out, std::uint32_t a_maxSize);
+
+	// ErrorLogger::PostMessageBySeverity (SE ID 97690, AE ID 104432) - counts the message for this thread, writes it, then sends a LogEvent
+	void PostErrorMessage(RE::BSScript::ErrorLogger* a_logger, const char* a_message, RE::BSScript::ErrorLogger::Severity a_severity);
 
 	PRINTF_FORMAT(4, 5)
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, const RE::BSTSmartPointer<RE::BSScript::Stack>& a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...);
