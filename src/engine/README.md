@@ -361,7 +361,9 @@ tasklets (`CanBeCalledFromTasklets() && !GetIsNative()`), and `AttemptFunctionCa
 - Called from a worker while it is closed: queued as a function message and run during the next `Update`.
 - Called from the update thread: unchanged, it runs inline.
 
-Script functions are not natives and keep running on workers. A native now only ever runs in a context vanilla already
+The only exceptions are the natives listed in [`Tasklet/WorkerNatives.cpp`](Tasklet/WorkerNatives.cpp) ([below](#natives-on-workers)).
+
+Script functions are not natives and keep running on workers. Any other native now only ever runs in a context vanilla already
 used for natives that are not tasklet-callable (the update thread, in update mode), so a plugin native that is safe in
 vanilla is not exposed to anything new. The tasklet-callable flag is no longer used for natives.
 
@@ -396,8 +398,24 @@ work does not depend on this change.
 
 **Limits:**
 - A trusted allowlist of natives that stay on tasklets (`Math.*`, `Game.GetForm*`, `Utility.Random*`) would restore their speed.
-  None exists yet.
+  `WorkerNatives` only lists what a bug needed so far.
 - Cheap natives now cost an update thread hop and a share of the frame's update budget, even when they would be safe on a worker.
+
+#### Natives on workers
+
+Code: [`Tasklet/WorkerNatives.cpp`](Tasklet/WorkerNatives.cpp), `AttemptFunctionCall`, `CompatibilityHelper::NoteWorkerCall`.
+
+A listed native has to be registered as callable from tasklets and must not touch anything the frame loop owns. The worker then calls it inline, like vanilla's
+tasklets do.
+
+| Natives | Why they are listed | Why they are safe |
+|---|---|---|
+| `ModEvent.*` (SKSE) | A script creates an event, pushes its arguments and sends it in one go. With every call handed to the update thread, the stack waits several times while SKSE stores the unsent event under its stack ID. On a save SKSE looks that stack up and follows a pointer that is not one, and the game crashes ([#29](https://github.com/Nightfallstorm/OpenPapyrus/issues/29), the bug itself is in SKSE) | They work on SKSE's object storage, which has its own lock. `Send` walks SKSE's registrations under their lock and queues an event on the VM, which takes no lock that `Update` holds while it runs natives |
+
+`ModEvent.Send` is also on the [compatibility helper](#compatibility-helper)'s list. `NoteWorkerCall` records it from the worker, so the stack's next game native still waits for the
+next `Update`.
+
+A stack can still hold an event during a save when the script itself waits in between (an argument that comes from a game native, a `Utility.Wait`), as in vanilla.
 
 ### Array comparison lock order
 
