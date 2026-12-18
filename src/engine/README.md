@@ -405,14 +405,18 @@ work does not depend on this change.
 
 Code: [`Tasklet/WorkerNatives.cpp`](Tasklet/WorkerNatives.cpp), `AttemptFunctionCall`, `CompatibilityHelper::NoteWorkerCall`.
 
-A listed native has to be registered as callable from tasklets and must not touch anything the frame loop owns. The worker then calls it inline, like vanilla's
-tasklets do.
+This list is a band-aid, like the [compatibility helper](#compatibility-helper). It should go away once these natives have a proper fix, or can opt in to tasklets
+themselves.
+
+A listed native has to be registered as callable from tasklets, and has to be safe in the engine's tasklets too. The worker then calls it inline. Two rules:
+- It can run at any time, next to the game logic, and on several threads at once.
+- It does not defer logic that a game reader could see too early, unless vanilla allows the same.
 
 | Natives | Why they are listed | Why they are safe |
 |---|---|---|
 | `ModEvent.*` (SKSE) | A script creates an event, pushes its arguments and sends it in one go. With every call handed to the update thread, the stack waits several times while SKSE stores the unsent event under its stack ID. On a save SKSE looks that stack up and follows a pointer that is not one, and the game crashes ([#29](https://github.com/Nightfallstorm/OpenPapyrus/issues/29), the bug itself is in SKSE) | They work on SKSE's object storage, which has its own lock. `Send` walks SKSE's registrations under their lock and queues an event on the VM, which takes no lock that `Update` holds while it runs natives |
-| `UICallback.*` (SKSE) | Same pattern, same storage and same crash on a save as `ModEvent` (read in the SKSE source, not reproduced) | Vanilla runs them on tasklets. `Send` moves the command to SKSE's UI queue, which has its own lock |
-| `SpawnerTask.Create`, `AddSpawn`, `Cancel` (SKSE) | Same storage and same crash on a save (read in the SKSE source, not reproduced). `Run` is latent and not callable from tasklets, so a stack still holds the task while it waits for `Run`, as in vanilla | Vanilla runs them on tasklets. They only fill the stored task |
+| `UICallback.*` (SKSE) | Same pattern, same storage and same crash on a save as `ModEvent` (read in the SKSE source, not reproduced) | `Create`, `Push*` and `Release` only touch the stored command. `Send` moves it to SKSE's UI queue, which has its own lock |
+| `SpawnerTask.Create`, `AddSpawn`, `Cancel` (SKSE) | Same storage and same crash on a save (read in the SKSE source, not reproduced). `Run` is latent and not callable from tasklets, so a stack still holds the task while it waits for `Run`, as in vanilla | They only fill the stored task. `AddSpawn` also asks the game for the target's reference handle (AE 16212, SE 15967), which creates a missing one under the handle manager's lock |
 
 `ModEvent.Send` and `UICallback.Send` are also on the [compatibility helper](#compatibility-helper)'s list. `NoteWorkerCall` records them from the worker, so the stack's next game native still waits for the
 next `Update`.
