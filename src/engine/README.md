@@ -411,8 +411,10 @@ tasklets do.
 | Natives | Why they are listed | Why they are safe |
 |---|---|---|
 | `ModEvent.*` (SKSE) | A script creates an event, pushes its arguments and sends it in one go. With every call handed to the update thread, the stack waits several times while SKSE stores the unsent event under its stack ID. On a save SKSE looks that stack up and follows a pointer that is not one, and the game crashes ([#29](https://github.com/Nightfallstorm/OpenPapyrus/issues/29), the bug itself is in SKSE) | They work on SKSE's object storage, which has its own lock. `Send` walks SKSE's registrations under their lock and queues an event on the VM, which takes no lock that `Update` holds while it runs natives |
+| `UICallback.*` (SKSE) | Same pattern, same storage and same crash on a save as `ModEvent` (read in the SKSE source, not reproduced) | Vanilla runs them on tasklets. `Send` moves the command to SKSE's UI queue, which has its own lock |
+| `SpawnerTask.Create`, `AddSpawn`, `Cancel` (SKSE) | Same storage and same crash on a save (read in the SKSE source, not reproduced). `Run` is latent and not callable from tasklets, so a stack still holds the task while it waits for `Run`, as in vanilla | Vanilla runs them on tasklets. They only fill the stored task |
 
-`ModEvent.Send` is also on the [compatibility helper](#compatibility-helper)'s list. `NoteWorkerCall` records it from the worker, so the stack's next game native still waits for the
+`ModEvent.Send` and `UICallback.Send` are also on the [compatibility helper](#compatibility-helper)'s list. `NoteWorkerCall` records them from the worker, so the stack's next game native still waits for the
 next `Update`.
 
 A stack can still hold an event during a save when the script itself waits in between (an argument that comes from a game native, a `Utility.Wait`), as in vanilla.
