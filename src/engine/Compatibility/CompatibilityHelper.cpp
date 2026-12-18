@@ -62,6 +62,11 @@ namespace
 				"UnequipItemSlot",
 				"UnequipAll",
 
+				// Verified: SKSE's versions skip an item that is still worn, and the unequip before them is applied later. A back-to-back pair loses the equip
+				"EquipItemEx",
+				"UnequipItemEx",
+				"EquipItemById",
+
 				// Inferred: queued as a VM functor
 				"AttachAshPile",
 				"MoveToPackageLocation",
@@ -251,7 +256,7 @@ namespace
 
 namespace Engine
 {
-	bool CompatibilityHelper::IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack) const
+	bool CompatibilityHelper::IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack, bool a_resumed) const
 	{
 		if (stacksCallingDeferredLogic.empty() && sensitiveObjectsCalled.empty()) {
 			return false;
@@ -269,7 +274,9 @@ namespace Engine
 			return true;
 		}
 
-		if (!sensitiveObjectsCalled.empty()) {
+		// Only for handed-over calls. A resumed call that had to wait for other stacks too would go through the capped retry list, and many stacks calling the
+		// same object at once would need several `Update`s for what fits in one
+		if (!a_resumed && !sensitiveObjectsCalled.empty()) {
 			const auto object = a_stack->top->self.IsObject() ? a_stack->top->self.GetObject() : nullptr;
 
 			if (object != nullptr) {
