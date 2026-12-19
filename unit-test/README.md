@@ -7,7 +7,9 @@
 - Activating this power activates the `OpenPapyrusTestSuite` script to start the test logic
 - A prompt is shown to the player, for whether to run all tests, all tests except crashy (see below) or cancel
 - After selecting a valid option, the unit tests will run one by one
-- Results are printed in Papyrus debug logs as each test runs, to:
+- **You must remain AFK as the test is underway**, for consistent results. 
+- **Expect the world and player to be permanently altered**
+- Results are printed in Papyrus debug logs as each test runs:
   - Windows: `C:\Users\USERNAME\Documents\My Games\Skyrim Special Edition\Logs\Script\User\OpenPapyrus_Test_Results.0.log`
   - Linux: `PROTON_PREFIX_LOCATION/pfx/drive_c/users/steamuser/Documents/My Games/Skyrim Special Edition/Logs/Script/User/OpenPapyrus_Test_Results.0.log`
   - VR: Linux or Windows, swapping out `Skyrim Special Edition` for `Skyrim VR`
@@ -131,6 +133,12 @@ EndFunction
 
 Expect the possibility of merge conflicts when multiple people are committing their own unit tests in the same script. In those cases
 you may be asked to rebase and re-compile the affected scripts
+
+## Assumptions unit tests can rely on
+- The player will be AFK during the test.
+- Each unit test runs sequentially, one-by-one.
+- The world, the player, and anything in-between can be altered at will. They will likely be altered by other unit tests
+before *your* unit test runs. Care should be taken to setup the state needed for the test, and optionally teardown
 
 ## Constraints
 These are the constraints for unit tests. Breaking these constraints will not be automatically rejected, but a strong reason

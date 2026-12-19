@@ -100,6 +100,8 @@ Event OnEffectFinish(Actor akTarget, Actor akCaster)
 		Return
 	EndIf
 
+	Debug.MessageBox("WARNING: Do not do anything as the unit tests are starting, for the most consistent results. Do not make any saves after this testing! Press ENTER to start.")
+
 	; Runs the tests
 	SetupForTests()
 	RunVanillaTestSuite()
