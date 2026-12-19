@@ -14,6 +14,7 @@ String testLog = "OpenPapyrus_Test_Results"
 ; Covers tests that pass in vanilla VM
 Function RunVanillaTestSuite()
 	Vanilla_NumberLogicTest.RunSuite(self)
+	Vanilla_EquipTest.RunSuite(self)
 EndFunction
 
 ; Set of Open Papyrus test scripts "OpenPapyrus_XYZTest"
