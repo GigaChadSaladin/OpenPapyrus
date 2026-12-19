@@ -2415,6 +2415,7 @@ namespace Engine::BSScript::Internal
 
 		BSTSmartPointer<ObjectTypeInfo> targetTypeInfo = nullptr;
 		BSTSmartPointer<IFunction>      function = nullptr;
+		bool                            isAutoPropertyAccessor = false;
 		switch (callType) {
 		case IFuncCallQuery::CallType::kMember:
 			{
@@ -2459,6 +2460,9 @@ namespace Engine::BSScript::Internal
 
 					return abortCall();
 				}
+
+				// The linker only sets a getter/setter when there is no auto var, so this is the game's AutoPropGet/SetFunction
+				isAutoPropertyAccessor = propertyTypeInfo.autoVarIndex != -1;
 				break;
 			}
 		default:
@@ -2474,7 +2478,8 @@ namespace Engine::BSScript::Internal
 		// Performance: Most real-world scripts use significantly more non-tasklet natives than natives, they will see little performance loss
 		// Some scripts use notable tasklet natives and will see greater performance loss. All scripts will be massively faster than vanilla in the vast
 		// majority of cases
-		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets() && !function->GetIsNative();
+		// Auto-property accessors report native but only copy a variable of the locked object, so they stay on the tasklet like vanilla
+		const bool functionCallableFromTasklets = function->CanBeCalledFromTasklets() && (!function->GetIsNative() || isAutoPropertyAccessor);
 
 		// DIVERGENCE: Update window. While the window is open, a tasklet hands its non-tasklet native to the update thread instead of queueing it for the next Update.
 		// `a_callingFromTasklets` can also be true on the update thread (`PapyrusVM.ShallowClone`), which would then wait for itself, so check for a real worker
