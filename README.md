@@ -71,7 +71,7 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     (`UI.IsMenuOpen`, `GetAnimationVariableBool`, ...), `Debug.SendAnimationEvent` (an attack sent from an `OnAnimationEvent`
     handler in the same frame the event arrives is dropped by the game), and spell, perk and equip natives acting on the same
     actor (`RemoveSpell` only queues the removal while `AddSpell` applies at once, so remove then add in one frame leaves the
-    ability removed). Everything else keeps the speedup. See the [engine README](src/engine/README.md#compatibility-helper) and
+    ability removed). Calls from a stack that was woken on the update thread are kept apart the same way. Everything else keeps the speedup. See the [engine README](src/engine/README.md#compatibility-helper) and
     the [Compatibility README](src/engine/Compatibility/README.md).
 - **Missing type references.** In vanilla, a script that uses a type from a mod that is not installed (an optional framework,
     for example) survives or dies depending on load order: a script linked before the missing type is processed keeps working

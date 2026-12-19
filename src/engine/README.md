@@ -321,14 +321,20 @@ Each entry is marked SKSE (read in the SKSE source), Verified (broke a script, b
 
 A blocked call is not run: the request completes with `kFailedRetry`, the worker
 pops the frame, releases the lock it took and parks the stack (`kRetryCall`, `SuspendReason::kOther`). The synchronous sweep (`SuspendedStackManager::Update(false)`, the end
-of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTasklets` false, so it runs inline in the next `Update`. That path does not ask again, so a call is
-delayed at most once. With the window closed the call takes the queue path, which also lands in a later `Update`.
+of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTasklets` false, so it runs inline in the next `Update`. That path asks again
+(next paragraph). With the window closed the call takes the queue path, which also lands in a later `Update`.
+
+**Calls the update thread runs itself.** A stack that waited for an object lock can be woken on the update thread in the same `Update` its last deferred native ran in, and its next
+native then runs inline in `AttemptFunctionCall`. That path asks `IsBlockedForUpdateWindow` as well, otherwise `UnequipItem` then `EquipItem` can still land in one `Update`, or a second
+stack can act on an object whose deferred call has not been applied yet. A blocked call goes to the end of the retry list. The records are cleared every `Update` and the list is
+served in order, up to 25 stacks per `Update` (`MAX_MISCELLANEOUS_STACKS_TO_TRY`), so every waiting call gets its turn. Many stacks that make
+deferred calls on one object at once therefore run one per `Update`, about like vanilla.
 
 | Family | Verified entries | Why |
 |---|---|---|
 | Started, then polled | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `ShowBarterMenu`, `ObjectReference.Activate`, `DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent`, `Scene.Start` | Polled with `UI.IsMenuOpen`, `Utility.IsInMenuMode`, `ObjectReference.IsInDialogueWithPlayer`, `GetAnimationVariable*`, `ObjectReference.GetOpenState` or `Scene.IsPlaying`. The readers are not listed: the poll is delayed because its stack (or object) is recorded, so it cannot see the state before the game starts it. Broke The Book of Origins (`UI.OpenCustomMenu` then `While UI.IsMenuOpen`) |
 | Animation event responses | `Debug.SendAnimationEvent` | `SendEvent` queues an `OnAnimationEvent` handler, so it starts in the `Update` after the game fired the event. In vanilla each of its natives then runs a frame apart. In the engine a handler that sends an input event straight away does it in the handler's first `Update`. The attack buffer closes at `AttackWinEnd`, and an `attackStart` sent that early is dropped (second swing 0/4, vanilla 4/4) |
-| Pairs on one object | `Actor.RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll` | After one of these runs on an object, later handed-over natives on that object or from that stack wait for the next `Update` (below) |
+| Pairs on one object | `Actor.RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll`, SKSE's `EquipItemEx`, `UnequipItemEx`, `EquipItemById` | After one of these runs on an object, later handed-over natives on that object or from that stack wait for the next `Update` (below) |
 
 **Pairs on one object.** The object record is the form handle, not the `Object`, since a form can have several (the native type and each attached script). It is deliberately wider
 than the failing pairs: once a listed native ran on an object, any handed-over native on that object waits, listed or not, from any stack, which is close to what vanilla's object lock
@@ -359,9 +365,8 @@ Measured with a custom unit test script (one run each, 3 samples per cell; "back
   That matches vanilla, whose nested `Update` is also a full message loop pass. No crash: the sets are never iterated and are only touched outside the native's `Call`.
 - Stacks are recorded by raw pointer. A stack that finishes and is replaced by a new one at the same address in the same `Update` delays the new stack's first handed-over native once.
 - The sweep has to stay synchronous. A retry from another thread passes `a_callingFromTasklets` true, sees the open window, parks again and starves the call.
-- The check runs only for natives handed to the update window. Natives run on the update thread (a retry, a message-queue call, a stack woken by an object lock release) are noted but never delayed. Two stacks
-  that act on the same object in the same `Update` through those paths are not separated. The failing pairs act on the same spell or item, which two stacks rarely do at once.
-- Not measured, so not listed: `EquipItemEx`, `EquipItemById`, `UnequipItemEx` and the other ways to equip, and `PlayIdle` and `SetAnimationVariable*`. `DrawWeapon` and
+- `UnequipItemEx` then `EquipItemEx` was measured (vanilla 60/60, without the entry 0/60). `EquipItemById` has the same check for a worn item and is listed with them, not measured.
+- Not measured, so not listed: the other ways to equip, and `PlayIdle` and `SetAnimationVariable*`. `DrawWeapon` and
   `SheatheWeapon` are listed as starters, but not measured as the response to an animation event.
 - This is a workaround for scripts, not a fix of the natives. The long-term fix is to patch the natives (`RemoveSpell` and the others) so a pair behaves in one frame, then remove them from the lists.
 
