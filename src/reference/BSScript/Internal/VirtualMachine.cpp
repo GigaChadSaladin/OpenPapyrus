@@ -439,7 +439,7 @@ namespace Source::BSScript::Internal
 	{
 		char message[0x400];
 		FormatMessage(a_message, a_severity, message, sizeof(message));  // sub_141241020
-		PostErrorMessage(errorLogger, message, a_severity);
+		errorLogger->PostMessageBySeverity(message, a_severity);
 	}
 
 	void VirtualMachine::Update(float a_budget)
@@ -466,7 +466,7 @@ namespace Source::BSScript::Internal
 
 			if (!freezeQuery->GetIsFrozen()) {
 				if (isFreezingOrFrozen) {
-					PostErrorMessage(errorLogger, "VM is thawing...", Severity::kInfo);
+					errorLogger->PostMessageBySeverity("VM is thawing...", Severity::kInfo);
 
 					BSSpinLockGuard runningStacksGuard(runningStacksLock);
 					for (const auto& [stackID, stack] : allRunningStacks) {
@@ -517,7 +517,7 @@ namespace Source::BSScript::Internal
 
 				shouldSendStatsEvent = true;
 			} else if (!isFreezingOrFrozen) {
-				PostErrorMessage(errorLogger, "VM is freezing...", Severity::kInfo);
+				errorLogger->PostMessageBySeverity("VM is freezing...", Severity::kInfo);
 				BSSpinLockGuard runningStacksGuard(runningStacksLock);
 
 				for (const auto& [stackID, stack] : allRunningStacks) {
@@ -526,7 +526,7 @@ namespace Source::BSScript::Internal
 
 				freezeState = FreezeState::kFreezing;
 			} else if (AllStacksFrozen() && freezeState != FreezeState::kFrozen) {
-				PostErrorMessage(errorLogger, "VM is frozen", Severity::kInfo);
+				errorLogger->PostMessageBySeverity("VM is frozen", Severity::kInfo);
 				freezeState = FreezeState::kFrozen;
 			}
 		}

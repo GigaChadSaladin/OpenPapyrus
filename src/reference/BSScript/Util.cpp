@@ -152,29 +152,6 @@ namespace Source::BSScript
 		std::snprintf(a_out, a_maxSize, "%s: %s", severityName.data(), message.c_str());
 	}
 
-	void PostErrorMessage(RE::BSScript::ErrorLogger* a_logger, const char* a_message, RE::BSScript::ErrorLogger::Severity a_severity)
-	{
-		using Severity = RE::BSScript::ErrorLogger::Severity;
-
-		if (a_severity != Severity::kInfo) {
-			RE::BSSpinLockGuard guard(a_logger->threadErrorsLock);
-
-			auto& counts = a_logger->threadErrors.emplace(GetCurrentThreadId(), RE::BSScript::ErrorLogger::PerThreadErrorCounts{}).first->second;
-			if (a_severity == Severity::kWarning) {
-				++counts.warningCount;
-			} else if (a_severity == Severity::kError) {
-				++counts.errorCount;
-			} else if (a_severity == Severity::kFatal) {
-				++counts.fatalCount;
-			}
-		}
-
-		a_logger->PostErrorImpl(a_message, a_severity);
-
-		const RE::BSScript::LogEvent event{ .errorMsg = a_message, .severity = a_severity, .pad0C = 0 };
-		a_logger->SendEvent(&event);
-	}
-
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, const RE::BSTSmartPointer<RE::BSScript::Stack>& a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
 	{
 		constexpr auto MAX_MESSAGE_SIZE = 0x400;
@@ -187,7 +164,7 @@ namespace Source::BSScript
 		va_end(args);
 
 		FormatError(a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE); // CALL(REL::VariantID(97701, 104444, 0x12a1560).offset(), void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
-		PostErrorMessage(a_logger, formattedMessage, a_severity);
+		a_logger->PostMessageBySeverity(formattedMessage, a_severity);
 	}
 
 	void FormatAndPostError(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::Stack* a_stack, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
@@ -202,7 +179,7 @@ namespace Source::BSScript
 		va_end(args);
 
 		FormatError(a_stack, rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE); // CALL(REL::VariantID(97701, 104444, 0x12a1560).offset(), void, RE::BSScript::Stack* a_stack, char*, RE::BSScript::ErrorLogger::Severity a_severity, char*, size_t)(a_stack.get(), rawMessage, a_severity, formattedMessage, MAX_MESSAGE_SIZE);
-		PostErrorMessage(a_logger, formattedMessage, a_severity);
+		a_logger->PostMessageBySeverity(formattedMessage, a_severity);
 	}
 
 	void FormatAndPostErrorNoStack(RE::BSScript::ErrorLogger* a_logger, RE::BSScript::ErrorLogger::Severity a_severity, const char* format, ...)
@@ -215,7 +192,7 @@ namespace Source::BSScript
 		vsnprintf(message, sizeof(message), format, args);
 		va_end(args);
 
-		PostErrorMessage(a_logger, message, a_severity);
+		a_logger->PostMessageBySeverity(message, a_severity);
 	}
 
 	namespace
@@ -443,7 +420,7 @@ namespace Source::BSScript
 
 		std::string line = "\t\t" + DescribeSelf(self) + DescribeType(objectType.get()) + functionName.c_str() + "() - (requested call)";
 		line.resize((std::min)(line.size(), std::size_t{ 0x3FF }));
-		PostErrorMessage(a_logger, line.c_str(), Severity::kInfo);
+		a_logger->PostMessageBySeverity(line.c_str(), Severity::kInfo);
 
 		for (std::uint32_t i = 0; i < args.size(); ++i) {
 			char value[0x3F0];
@@ -451,7 +428,7 @@ namespace Source::BSScript
 
 			char message[0x400];
 			std::snprintf(message, sizeof(message), "\t\t\t[param %d]: %s", static_cast<int>(i), value);
-			PostErrorMessage(a_logger, message, Severity::kInfo);
+			a_logger->PostMessageBySeverity(message, Severity::kInfo);
 		}
 	}
 
@@ -514,7 +491,7 @@ namespace Source::BSScript
 					message += std::format("\tLine: {}", static_cast<std::int32_t>(lineNumber));
 				}
 			}
-			PostErrorMessage(a_logger, message.c_str(), Severity::kInfo);
+			a_logger->PostMessageBySeverity(message.c_str(), Severity::kInfo);
 
 			const auto pageHint = a_stack->GetPageForFrame(frame);
 			for (std::uint32_t i = 0; i < frame->size; ++i) {

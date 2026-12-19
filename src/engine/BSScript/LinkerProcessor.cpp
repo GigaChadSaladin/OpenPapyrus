@@ -447,7 +447,7 @@ namespace Engine::BSScript
 			char message[0x400];
 			std::snprintf(message, sizeof(message), "Error: Cannot link class \"%s\" without a loader", a_className.c_str());
 
-			PostErrorMessage(errorHandler, message, RE::BSScript::ErrorLogger::Severity::kFatal);
+			errorHandler->PostMessageBySeverity(message, RE::BSScript::ErrorLogger::Severity::kFatal);
 			return false;
 		}
 
@@ -571,7 +571,7 @@ namespace Engine::BSScript
 				"Error: Class \"%s\" found more then once in objects derived "
 				"from \"%s\" - circular inheritance isn't allowed.",
 				a_parentClassName.c_str(), a_linkedType.className.c_str());
-			PostErrorMessage(this->errorHandler, message, RE::BSScript::ErrorLogger::Severity::kError);
+			this->errorHandler->PostMessageBySeverity(message, RE::BSScript::ErrorLogger::Severity::kError);
 			return false;
 		}
 
@@ -601,7 +601,7 @@ namespace Engine::BSScript
 			snprintf(message, sizeof(message),
 				R"(Error: Unable to link "%s" - the parent of "%s".)",
 				a_parentClassName.c_str(), a_linkedType.className.c_str());
-			PostErrorMessage(this->errorHandler, message, RE::BSScript::ErrorLogger::Severity::kError);
+			this->errorHandler->PostMessageBySeverity(message, RE::BSScript::ErrorLogger::Severity::kError);
 		}
 
 		return parentLinked;
@@ -640,7 +640,7 @@ namespace Engine::BSScript
 				char message[0x400];
 				std::snprintf(message, 0x400, R"(Error: Unable to link type of variable "%s" on object "%s")",
 					variableName.c_str(), a_unlinkedObject.className.c_str());
-				PostErrorMessage(errorHandler, message, RE::BSScript::ErrorLogger::Severity::kError);
+				errorHandler->PostMessageBySeverity(message, RE::BSScript::ErrorLogger::Severity::kError);
 				result = false;
 			}
 
@@ -665,7 +665,7 @@ namespace Engine::BSScript
 				char message[0x400];
 				std::snprintf(message, 0x400, R"(Error: Unable to convert the initial value for variable "%s" on object "%s")",
 					variableName.c_str(), a_unlinkedObject.className.c_str());
-				PostErrorMessage(errorHandler, message, RE::BSScript::ErrorLogger::Severity::kError);
+				errorHandler->PostMessageBySeverity(message, RE::BSScript::ErrorLogger::Severity::kError);
 				result = false;
 				break;
 			}
@@ -674,7 +674,7 @@ namespace Engine::BSScript
 				char message[0x400];
 				std::snprintf(message, 0x400, R"(Error: Initial value for variable "%s" on object "%s" does not match variable's type")",
 					variableName.c_str(), a_unlinkedObject.className.c_str());
-				PostErrorMessage(errorHandler, message, RE::BSScript::ErrorLogger::Severity::kError);
+				errorHandler->PostMessageBySeverity(message, RE::BSScript::ErrorLogger::Severity::kError);
 				result = false;
 				initialValue = RE::BSScript::Variable();
 			}
