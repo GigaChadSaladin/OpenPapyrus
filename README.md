@@ -1,5 +1,7 @@
 # OpenPapyrus
 
+> **If you are a papyrus scripter who wishes to contribute, help is wanted for unit tests! See [`unit-test`](unit-test/README.md)**.
+
 A re-creation of Skyrim's Papyrus script engine (`VirtualMachine`), with new improvements and tweaks on top.
 
 The engine is reverse engineered from Skyrim SE 1.5.97 and rebuilt as readable C++, so the original behavior can be
@@ -49,7 +51,8 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     another stack, out of memory) in one queue and retries all of them once per frame, and nearly every retry fails. The
     engine parks stacks per object ([`SuspendedStackManager`](src/engine/Stack/Suspension)) and wakes the next waiter as
     soon as a function call or return frees the object's lock, with a per-frame sweep as the fallback for releases it cannot
-    see. Saves are unchanged: parked stacks are moved back to the vanilla queues before `SaveGame`. See the
+    see. A stack waiting for initialization releases the caller so the initializer can return to it.
+    Saves are unchanged: parked stacks are moved back to the vanilla queues before `SaveGame`. See the
     [engine README](src/engine/README.md#event-based-stack-suspension).
 - **Aborted calls no longer end the caller.** In vanilla, when a script's call fails (a missing function, for example) while another
     stack holds the lock of the script's object, the queued return can pop the caller's frame instead, and the rest of the calling
@@ -156,6 +159,9 @@ build/Open Papyrus X.Y.Z.zip
 ```
 
 The VR build creates `Open Papyrus VR X.Y.Z` instead. The bundle and the zip are rebuilt from scratch every time
+
+The build also zips the [`unit-test`](unit-test) folder as it is, to `build/Open Papyrus Unit Test X.Y.Z.zip`. Whatever is in
+the folder goes in, so files can be added or removed without touching the build
 
 **Linux:** see [linux-cross-compile](linux-cross-compile/README.md).
 
