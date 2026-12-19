@@ -2332,6 +2332,21 @@ namespace Engine::BSScript::Internal
 		}
 #endif
 
+		// A retry decodes the call again. Member operands belong to the
+		// caller, whose ownership was released while it was parked.
+		if (a_stack->top && a_stack->top->self.IsObject()) {
+			const auto caller = a_stack->top->self.GetObject();
+			if (caller && caller->GetOwningStack() != a_stack.get() && !caller->TryLockToStack(a_stack.get())) {
+				if (a_callingFromTasklets) {
+					QueueFunctionCall(a_stack, a_query);
+				} else {
+					a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
+					SuspendStack(a_stack, a_query, { .reason = SuspendReason::kObjectFree, .object = caller });
+				}
+				return FunctionCallStatus::kStalled;
+			}
+		}
+
 		// Check 1: No call information
 		if (a_query == nullptr || !a_query->GetFunctionCallInfo(callType, objectTypeInfo, fnName, functionSelf, args)) {
 			FormatAndPostError(errorLogger, a_stack, Severity::kError, "Unable to obtain function call information - returning None");
@@ -2351,27 +2366,6 @@ namespace Engine::BSScript::Internal
 			return failCall();
 		}
 
-		// Check 4: Call on object initializing, but stack is not the initializer
-		if (!selfIsNull) {
-			auto selfObj = functionSelf.GetObject();
-
-			const auto selfObjConstructed = selfObj->constructed;
-			const auto isInitializeStack = a_stack->stackType == Stack::StackType::kInitialize || a_stack->stackType == Stack::StackType::kPropertyInitialize;
-
-			if (!selfObjConstructed || (!selfObj->initialized && !isInitializeStack)) {
-				if (!a_callingFromTasklets) {
-					a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
-					// Initializing stacks should not wait for themselves to initialize, they are miscellaneous
-					auto suspendReason = isInitializeStack ? SuspendReason::kOther : SuspendReason::kObjectInit;
-					SuspendStack(a_stack, a_query, { .reason = suspendReason, .object = selfObj });
-					return FunctionCallStatus::kStalled;
-				}
-
-				QueueFunctionCall(a_stack, a_query);
-				return FunctionCallStatus::kStalled;
-			}
-		}
-
 		const auto topFrame = a_stack->top;
 
 		const auto topSelfObject = topFrame != nullptr && topFrame->self.IsObject() ? topFrame->self.GetObject() : nullptr;
@@ -2389,6 +2383,29 @@ namespace Engine::BSScript::Internal
 				suspendedStackManager.OnObjectFree(functionSelfObject, a_callingFromTasklets);
 			}
 		} };
+
+		// Check 4: Call on object initializing, but stack is not the initializer
+		if (!selfIsNull) {
+			auto selfObj = functionSelf.GetObject();
+
+			const auto selfObjConstructed = selfObj->constructed;
+			const auto isInitializeStack = a_stack->stackType == Stack::StackType::kInitialize || a_stack->stackType == Stack::StackType::kPropertyInitialize;
+
+			if (!selfObjConstructed || (!selfObj->initialized && !isInitializeStack)) {
+				// The initializer may need the caller to finish and release this wait.
+				ExchangeObjectLock(a_stack.get(), topSelfObject.get(), nullptr);
+				if (!a_callingFromTasklets) {
+					a_stack->state = Stack::State::kWaitingOnOtherStackForCall;
+					// Initializing stacks should not wait for themselves to initialize, they are miscellaneous
+					auto suspendReason = isInitializeStack ? SuspendReason::kOther : SuspendReason::kObjectInit;
+					SuspendStack(a_stack, a_query, { .reason = suspendReason, .object = selfObj });
+					return FunctionCallStatus::kStalled;
+				}
+
+				QueueFunctionCall(a_stack, a_query);
+				return FunctionCallStatus::kStalled;
+			}
+		}
 
 		if (!ExchangeObjectLock(a_stack.get(), topSelfObject.get(), functionSelfObject.get())) {
 			if (!a_callingFromTasklets) {
@@ -2496,8 +2513,9 @@ namespace Engine::BSScript::Internal
 					IFunction::CallResult callResult;
 					if (handOverToUpdateThread) {
 						if (!RunNativeOnUpdateThread(a_stack, function, callResult)) {
-							// The window closed between the check and the hand-over. The object lock stays exchanged, exactly like the plain queue path below
+							// The window closed between the check and the hand-over. Retry may read a different receiver.
 							a_stack->PopFrame();
+							releaseTakenLock();
 							QueueFunctionCall(a_stack, a_query);
 							return FunctionCallStatus::kStalled;
 						}
@@ -2568,6 +2586,8 @@ namespace Engine::BSScript::Internal
 			}
 		}
 
+		// Do not hold a separate receiver while a retry reacquires the caller.
+		releaseTakenLock();
 		QueueFunctionCall(a_stack, a_query);
 		return FunctionCallStatus::kStalled;
 	}

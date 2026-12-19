@@ -222,7 +222,9 @@ therefore resolve about one per frame, and the polling itself costs CPU.
   could nest as deep as it is long. Wakes nest at most 50 deep per thread; waiters past that stay parked and the `Update` sweep resumes them (one per free
   object per frame, the same pace as before the events existed). That is up to 50 stacks resumed from one event in the extreme case, against one per frame in vanilla.
 - **Waiters hold no locks.** A stack that cannot lock the next object has already given back the one it held, so waking in any
-  order cannot deadlock.
+  order cannot deadlock. Before waiting for initialization, release the caller so the initializer can return to it.
+  Reacquire the caller before decoding a retry. A deferred native call drops any separate receiver lock because
+  the retried instruction can select a different receiver.
 
 **Saves:** the original `SaveGame` and `LoadGame` are still used, so saves stay compatible with and without the mod, and they read
 suspended stacks from the VM's original suspend queues. So `SaveGame` first moves every parked stack back into those queues

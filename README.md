@@ -51,7 +51,8 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     another stack, out of memory) in one queue and retries all of them once per frame, and nearly every retry fails. The
     engine parks stacks per object ([`SuspendedStackManager`](src/engine/Stack/Suspension)) and wakes the next waiter as
     soon as a function call or return frees the object's lock, with a per-frame sweep as the fallback for releases it cannot
-    see. Saves are unchanged: parked stacks are moved back to the vanilla queues before `SaveGame`. See the
+    see. A stack waiting for initialization releases the caller so the initializer can return to it.
+    Saves are unchanged: parked stacks are moved back to the vanilla queues before `SaveGame`. See the
     [engine README](src/engine/README.md#event-based-stack-suspension).
 - **Aborted calls no longer end the caller.** In vanilla, when a script's call fails (a missing function, for example) while another
     stack holds the lock of the script's object, the queued return can pop the caller's frame instead, and the rest of the calling
