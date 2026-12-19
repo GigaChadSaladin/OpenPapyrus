@@ -906,7 +906,7 @@ namespace Engine::BSScript::Internal
 		BSTSmartPointer<IFunction> outFunc = nullptr;
 
 		if (!stateName.empty()) {
-			bool found = typeInfo->LookupMemberFunction(stateName, functionName, outFunc, false);
+			bool found = typeInfo->LookupDeclaredMemberFunction(stateName, functionName, outFunc, false);
 
 			if (found && outFunc != nullptr) {
 				outFunc->SetCallableFromTasklets(a_callable);
@@ -915,14 +915,14 @@ namespace Engine::BSScript::Internal
 
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "Function %s in state %s on type %s does not exist. Function will not be flagged as callable from tasklets.", functionName.c_str(), stateName.c_str(), className.c_str());
 		} else {
-			bool found = typeInfo->LookupStaticFunction(functionName, outFunc, false);
+			bool found = typeInfo->LookupDeclaredStaticFunction(functionName, outFunc, false);
 
 			if (found && outFunc != nullptr) {
 				outFunc->SetCallableFromTasklets(a_callable);
 				return;
 			}
 
-			found = typeInfo->LookupMemberFunction(stateName, functionName, outFunc, false);
+			found = typeInfo->LookupDeclaredMemberFunction(stateName, functionName, outFunc, false);
 
 			if (found && outFunc != nullptr) {
 				outFunc->SetCallableFromTasklets(a_callable);
@@ -1269,7 +1269,7 @@ namespace Engine::BSScript::Internal
 		BSTSmartPointer<IFunction> method = nullptr;
 
 		// DIVERGENCE: Skyrim does not check the lookup result and crashes when the function is not found
-		type->LookupStaticFunction(a_fnName, method, true);
+		type->LookupDeclaredStaticFunction(a_fnName, method, true);
 		if (method == nullptr) {
 			FormatAndPostErrorNoStack(errorLogger, Severity::kError, "error: Static function %s not found on object %s, call ignored.", a_fnName.c_str(), a_className.c_str());
 			return false;
@@ -2446,7 +2446,7 @@ namespace Engine::BSScript::Internal
 		case IFuncCallQuery::CallType::kStatic:
 			{
 				if (objectTypeInfo != nullptr) {
-					objectTypeInfo->LookupStaticFunction(fnName, function, true);
+					objectTypeInfo->LookupDeclaredStaticFunction(fnName, function, true);
 				}
 
 				if (function == nullptr) {
@@ -3248,7 +3248,7 @@ namespace Engine::BSScript::Internal
 
 		auto* currentObjectType = a_objectType.get();
 		while (currentObjectType != nullptr) {
-			currentObjectType->LookupMemberFunction(a_stateName, a_fnName, a_outFunc, true);
+			currentObjectType->LookupDeclaredMemberFunction(a_stateName, a_fnName, a_outFunc, true);
 			if (a_outFunc != nullptr) {
 				a_outType = BSTSmartPointer(currentObjectType);
 				return true;

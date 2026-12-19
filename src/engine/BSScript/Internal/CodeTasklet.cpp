@@ -1539,9 +1539,9 @@ namespace Engine::BSScript::Internal
 						else if (memberVarIdx == MEMBER_STATE_INDEX)
 							destVarName = MEMBER_STATE;
 						else if (this->topFrame->self.IsObject() && this->topFrame->self.GetObject() != nullptr) {
-							ObjectTypeInfo::VariableInfo info;
-							this->topFrame->self.GetObject()->type->LookupMemberVariable(info, memberVarIdx - 2);
-							destVarName = info.name;
+							BSFixedString name;
+							this->topFrame->self.GetObject()->type->LookupMemberVariableName(name, memberVarIdx - 2);
+							destVarName = name;
 						}
 						break;
 					}
