@@ -62,6 +62,11 @@ namespace
 				"UnequipItemSlot",
 				"UnequipAll",
 
+				// Verified: SKSE's versions skip an item that is still worn, and the unequip before them is applied later. A back-to-back pair loses the equip
+				"EquipItemEx",
+				"UnequipItemEx",
+				"EquipItemById",
+
 				// Inferred: queued as a VM functor
 				"AttachAshPile",
 				"MoveToPackageLocation",
