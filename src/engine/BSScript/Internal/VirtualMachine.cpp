@@ -2497,8 +2497,8 @@ namespace Engine::BSScript::Internal
 							return FunctionCallStatus::kStalled;
 						}
 					} else {
-						// DIVERGENCE: A stack woken by a lock release can get here in the same `Update` as its last deferred native, so it has to wait too
-						if (!a_callingFromTasklets && compatibilityHelper.IsBlockedForUpdateWindow(function.get(), a_stack, true)) {
+						// DIVERGENCE: A stack woken by a lock release can get here in the same `Update` as a deferred native, so it follows the compatibility helper too
+						if (!a_callingFromTasklets && compatibilityHelper.IsBlockedForUpdateWindow(function.get(), a_stack)) {
 							callResult = IFunction::CallResult::kFailedRetry;
 						} else {
 							if (!a_callingFromTasklets) {

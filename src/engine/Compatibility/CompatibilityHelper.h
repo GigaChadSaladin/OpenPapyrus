@@ -20,11 +20,9 @@ namespace Engine
 		 * Checks under current conditions if a function can be invoked, or a delay is required to match vanilla
 		 * @param a_function function to check
 		 * @param a_stack stack the function calls under
-		 * @param a_resumed true when the update thread runs the call itself (a stack woken by a lock release, a retry or a queued call).
-		 * It only waits for its own deferred calls, not for those of other stacks
 		 * @return true if the stack should be delayed to retry later. False if the function the stack calls can be invoked now
 		 */
-		[[nodiscard]] bool IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack, bool a_resumed = false) const;
+		[[nodiscard]] bool IsBlockedForUpdateWindow(const IFunction* a_function, const BSTSmartPointer<Stack>& a_stack) const;
 
 		/**
 		 * Notes that a function was called in `Update` for tracking

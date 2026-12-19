@@ -301,14 +301,14 @@ Three families of scripts were found that break. The helper keeps exactly those 
 
 **Rule:** the update thread asks `IsBlockedForUpdateWindow` before it runs a handed-over native. A blocked call is not run: the request completes with `kFailedRetry`, the worker
 pops the frame, releases the lock it took and parks the stack (`kRetryCall`, `SuspendReason::kOther`). The synchronous sweep (`SuspendedStackManager::Update(false)`, the end
-of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTasklets` false, so it runs inline in the next `Update`. That path only asks about the
-stack's own record (next paragraph), so a call waits at most once for another stack's deferred call. With the window closed the call takes the queue path, which also lands in a later `Update`. Matching is by declaring class and function name
+of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTasklets` false, so it runs inline in the next `Update`. That path asks again
+(next paragraph). With the window closed the call takes the queue path, which also lands in a later `Update`. Matching is by declaring class and function name
 (`BSFixedString` equality, the string pool ignores case), natives only.
 
 **Calls the update thread runs itself.** A stack that waited for an object lock can be woken on the update thread in the same `Update` its last deferred native ran in, and its next
-native then runs inline in `AttemptFunctionCall`. That path asks `IsBlockedForUpdateWindow` as well (`a_resumed`), otherwise `UnequipItem` then `EquipItem` can still land in one `Update`.
-A stack's own record is cleared every `Update` and only that stack can renew it, so it cannot starve. Records of other stacks do not hold a resumed call back: the retry list takes
-25 stacks per `Update`, so many stacks calling one object at once would need several `Update`s for what fits in one.
+native then runs inline in `AttemptFunctionCall`. That path asks `IsBlockedForUpdateWindow` as well, otherwise `UnequipItem` then `EquipItem` can still land in one `Update`, or a second
+stack can act on an object whose deferred call has not been applied yet. A blocked call goes to the end of the retry list. The records are cleared every `Update` and the list is served in
+order, so on each object at least one waiting call gets through per `Update`. Many stacks that make deferred calls on one object at once therefore run one per `Update`, about like vanilla.
 
 | Family | Natives | Why |
 |---|---|---|
@@ -343,7 +343,6 @@ Measured with a custom unit test script (one run each, 3 samples per cell; "back
 - A delayed call runs at least one `Update` later. It can run later: the sweep takes at most 25 stacks per `Update` and shares its list with other `kOther` parks. Later is acceptable for all three families.
 - Rare exception: a starter executed by the vanilla resume loop (a stack restored from a save) runs before the sweep, so its reader can run in the same `Update`.
 - The sweep has to stay synchronous. A retry from another thread passes `a_callingFromTasklets` true, sees the open window, parks again and starves the call.
-- A resumed call runs even if another stack deferred work on the same object in that `Update`. The failing pairs act on the same spell or item, which several stacks rarely do at once.
 - `UnequipItemEx` then `EquipItemEx` was measured (vanilla 60/60, without the entry 0/60). `EquipItemById` has the same check for a worn item and is listed with them, not measured.
 - Not measured, so not listed: the other ways to equip, and `PlayIdle`, `SetAnimationVariable*`, `DrawWeapon` and `SheatheWeapon` as the response to an animation event.
 - This is a workaround for scripts, not a fix of the natives. The long-term fix is to patch the natives (`RemoveSpell` and the others) so a pair behaves in one frame, then remove them from the lists.
