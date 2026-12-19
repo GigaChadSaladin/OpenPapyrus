@@ -173,7 +173,8 @@ namespace
 				// Inferred: inline state change, and on some paths a story manager pending list insertion
 				"Reset",
 				"SetCurrentStageID",
-				"Start"
+				"Start",
+				"Stop" // Verified: "Buy a Round In Inns" mod breaks without this deferred marked
 			} },
 			{ "Scroll", {
 				// Inferred: queued as a VM functor

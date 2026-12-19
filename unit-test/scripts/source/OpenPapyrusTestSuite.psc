@@ -15,6 +15,7 @@ String testLog = "OpenPapyrus_Test_Results"
 Function RunVanillaTestSuite()
 	Vanilla_NumberLogicTest.RunSuite(self)
 	Vanilla_EquipTest.RunSuite(self)
+	Vanilla_QuestTest.RunSuite(self)
 EndFunction
 
 ; Set of Open Papyrus test scripts "OpenPapyrus_XYZTest"
