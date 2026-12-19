@@ -307,8 +307,9 @@ of `ProcessResumeQueue`) retries it on the update thread with `a_callingFromTask
 
 **Calls the update thread runs itself.** A stack that waited for an object lock can be woken on the update thread in the same `Update` its last deferred native ran in, and its next
 native then runs inline in `AttemptFunctionCall`. That path asks `IsBlockedForUpdateWindow` as well, otherwise `UnequipItem` then `EquipItem` can still land in one `Update`, or a second
-stack can act on an object whose deferred call has not been applied yet. A blocked call goes to the end of the retry list. The records are cleared every `Update` and the list is served in
-order, so on each object at least one waiting call gets through per `Update`. Many stacks that make deferred calls on one object at once therefore run one per `Update`, about like vanilla.
+stack can act on an object whose deferred call has not been applied yet. A blocked call goes to the end of the retry list. The records are cleared every `Update` and the list is
+served in order, up to 25 stacks per `Update` (`MAX_MISCELLANEOUS_STACKS_TO_TRY`), so every waiting call gets its turn. Many stacks that make
+deferred calls on one object at once therefore run one per `Update`, about like vanilla.
 
 | Family | Natives | Why |
 |---|---|---|
