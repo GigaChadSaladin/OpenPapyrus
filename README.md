@@ -68,7 +68,7 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     See the [engine README](src/engine/README.md#update-window).
 - **Compatibility helper.** Running many natives per frame breaks scripts that depended on vanilla's one native per frame. The
     engine keeps a frame apart only the natives that were found to break: readers that scripts poll after starting something
-    (`UI.IsMenuOpen`, `GetAnimationVariableBool`, ...), `Debug.SendAnimationEvent` (an attack sent from an `OnAnimationEvent`
+    (`UI.IsMenuOpen`, `GetAnimationVariableBool`, `Is3DLoaded` after `PlaceAtMe`, ...), `Debug.SendAnimationEvent` (an attack sent from an `OnAnimationEvent`
     handler in the same frame the event arrives is dropped by the game), and spell, perk and equip natives acting on the same
     actor (`RemoveSpell` only queues the removal while `AddSpell` applies at once, so remove then add in one frame leaves the
     ability removed). Calls from a stack that was woken on the update thread are kept apart the same way. Everything else keeps the speedup. See the [engine README](src/engine/README.md#compatibility-helper) and

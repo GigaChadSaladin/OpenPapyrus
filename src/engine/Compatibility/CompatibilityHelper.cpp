@@ -116,6 +116,10 @@ namespace
 				// `IsInDialogueWithPlayer` or `GetOpenState`
 				"Activate",
 
+				// Verified: returns the new reference, but its 3D is loaded later (task queue), polled with `Is3DLoaded`. A script that checks a fixed number of times
+				// with no wait used up every try in one frame
+				"PlaceAtMe",
+
 				// Inferred: queued as a VM functor instead of completing in the call. Part of the work can still run inline, and `DisableNoWait` and
 				// `EnableNoWait` queue as well, "NoWait" does not mean synchronous
 				"ForceAddRagdollToWorld",
