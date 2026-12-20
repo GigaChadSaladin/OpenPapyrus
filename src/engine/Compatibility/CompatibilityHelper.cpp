@@ -27,8 +27,9 @@ namespace
 		// cautious than needed by design. Long-term, each function will be thoroughly checked to see
 		// what better, targeted fix could be applied, or removed outright if it is truly safe
 		//
-		// Every entry is in one of three groups, marked inside each class:
+		// Every entry is in one of four groups, marked inside each class:
 		//  - SKSE: read in the SKSE 2.3.1 source, queues its work and returns
+		//  - Mod: read in the source of a third-party plugin, queues its work and returns
 		//  - Verified: found to break scripts that poll for its result, or that run it back-to-back on one object (see the `Compatibility` README)
 		//  - Inferred: found by a shallow scan of every `papyrus::` native in the SE database. AI-scanned and inferred. This doesn't outright confirm a specific function needs to be here
 
@@ -240,7 +241,10 @@ namespace
 			{ "ModEvent", { "Send" } },
 			{ "Form", { "SendModEvent" } },
 			{ "Alias", { "SendModEvent" } },
-			{ "ActiveMagicEffect", { "SendModEvent" } }
+			{ "ActiveMagicEffect", { "SendModEvent" } },
+
+			// Mod (ConsoleUtilSSE): `SetSelectedReference` with a reference only queues a console UI message (`UIMessageQueue::AddMessage`)
+			{ "ConsoleUtil", { "SetSelectedReference" } }
 		};
 
 		return table;
