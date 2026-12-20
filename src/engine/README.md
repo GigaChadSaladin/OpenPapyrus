@@ -332,7 +332,7 @@ deferred calls on one object at once therefore run one per `Update`, about like 
 
 | Family | Verified entries | Why |
 |---|---|---|
-| Started, then polled | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `ShowBarterMenu`, `ObjectReference.Activate`, `DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent`, `Scene.Start` | Polled with `UI.IsMenuOpen`, `Utility.IsInMenuMode`, `ObjectReference.IsInDialogueWithPlayer`, `GetAnimationVariable*`, `ObjectReference.GetOpenState` or `Scene.IsPlaying`. The readers are not listed: the poll is delayed because its stack (or object) is recorded, so it cannot see the state before the game starts it. Broke The Book of Origins (`UI.OpenCustomMenu` then `While UI.IsMenuOpen`) |
+| Started, then polled | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `ShowBarterMenu`, `ObjectReference.Activate`, `PlaceAtMe`, `DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent`, `Scene.Start` | Polled with `UI.IsMenuOpen`, `Utility.IsInMenuMode`, `ObjectReference.IsInDialogueWithPlayer`, `GetAnimationVariable*`, `ObjectReference.GetOpenState`, `Is3DLoaded` or `Scene.IsPlaying`. The readers are not listed: the poll is delayed because its stack (or object) is recorded, so it cannot see the state before the game starts it. Broke The Book of Origins (`UI.OpenCustomMenu` then `While UI.IsMenuOpen`) |
 | Animation event responses | `Debug.SendAnimationEvent` | `SendEvent` queues an `OnAnimationEvent` handler, so it starts in the `Update` after the game fired the event. In vanilla each of its natives then runs a frame apart. In the engine a handler that sends an input event straight away does it in the handler's first `Update`. The attack buffer closes at `AttackWinEnd`, and an `attackStart` sent that early is dropped (second swing 0/4, vanilla 4/4) |
 | Pairs on one object | `Actor.RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll`, SKSE's `EquipItemEx`, `UnequipItemEx`, `EquipItemById` | After one of these runs on an object, later handed-over natives on that object or from that stack wait for the next `Update` (below) |
 
@@ -412,7 +412,7 @@ way, and a list only covers what has already been seen crashing, so the rule was
 | Native calls per frame | Vanilla (measured) | Engine, all natives non-tasklet | Engine vs vanilla |
 |---|---|---|---|
 | Natives vanilla ran on tasklets (`Math.*`, `Game.GetForm`, `GetFormFromFile`, 4 calls/iter transcendental) | 30 (64 for the 4 calls/iter loop) | 392-812 | 13-25x |
-| Natives vanilla ran as non-tasklet (`GetPlayer`, `GetItemCount`, `FindClosestActor`, ...) | 1.0 | 375-750 (`PlaceAtMe` 74) | 73-720x (about 360x for the typical light native) |
+| Natives vanilla ran as non-tasklet (`GetPlayer`, `GetItemCount`, `FindClosestActor`, ...) | 1.0 | 375-750 (`PlaceAtMe` 74, measured before it was added to the [compatibility helper](#compatibility-helper), now about 1 like vanilla) | 73-720x (about 360x for the typical light native) |
 
 Vanilla gets one non-tasklet native call per script per frame, and its tasklet natives are limited by the script slice
 (about 30 loop iterations of 7 instructions per frame, so two slices of about 100 instructions per frame). The engine's
