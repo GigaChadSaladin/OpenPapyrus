@@ -172,9 +172,15 @@ namespace Engine::BSScript
 	ReadableStringTable::StringPageQueue* ReadableStringTable::GetOrCreatePages()
 	{
 		if (pages == nullptr) {
-			pages = std::construct_at(static_cast<StringPageQueue*>(RE::malloc(sizeof(StringPageQueue))));
+			pages = static_cast<StringPageQueue*>(RE::malloc(sizeof(StringPageQueue)));
 			pages->heap = MemoryManager::GetSingleton()->GetThreadScrapHeap();
+			pages->firstChunk = nullptr;
 			pages->lastChunkLink = &pages->firstChunk;
+			pages->lastChunk = nullptr;
+			pages->freeList = nullptr;
+			pages->writePos = nullptr;
+			pages->readPos = nullptr;
+			pages->count = 0;
 		}
 		return pages;
 	}
