@@ -334,7 +334,7 @@ deferred calls on one object at once therefore run one per `Update`, about like 
 |---|---|---|
 | Started, then polled | `UI.OpenCustomMenu`, `Actor.OpenInventory`, `ShowBarterMenu`, `ObjectReference.Activate`, `DrawWeapon`, `SheatheWeapon`, `Debug.SendAnimationEvent`, `Scene.Start` | Polled with `UI.IsMenuOpen`, `Utility.IsInMenuMode`, `ObjectReference.IsInDialogueWithPlayer`, `GetAnimationVariable*`, `ObjectReference.GetOpenState` or `Scene.IsPlaying`. The readers are not listed: the poll is delayed because its stack (or object) is recorded, so it cannot see the state before the game starts it. Broke The Book of Origins (`UI.OpenCustomMenu` then `While UI.IsMenuOpen`) |
 | Animation event responses | `Debug.SendAnimationEvent` | `SendEvent` queues an `OnAnimationEvent` handler, so it starts in the `Update` after the game fired the event. In vanilla each of its natives then runs a frame apart. In the engine a handler that sends an input event straight away does it in the handler's first `Update`. The attack buffer closes at `AttackWinEnd`, and an `attackStart` sent that early is dropped (second swing 0/4, vanilla 4/4) |
-| Pairs on one object | `Actor.RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll`, SKSE's `EquipItemEx`, `UnequipItemEx`, `EquipItemById` | After one of these runs on an object, later handed-over natives on that object or from that stack wait for the next `Update` (below) |
+| Pairs on one object | `Actor.RemoveSpell`, `AddSpell`, `RemovePerk`, `AddPerk`, `EquipItem`, `UnequipItem`, `UnequipItemSlot`, `UnequipAll`, SKSE's `EquipItemEx`, `UnequipItemEx`, `EquipItemById`, `EffectShader.Play`, `VisualEffect.Play` | After one of these runs on an object, later handed-over natives on that object or from that stack wait for the next `Update` (below) |
 
 **Pairs on one object.** The object record is the form handle, not the `Object`, since a form can have several (the native type and each attached script). It is deliberately wider
 than the failing pairs: once a listed native ran on an object, any handed-over native on that object waits, listed or not, from any stack, which is close to what vanilla's object lock
@@ -345,6 +345,11 @@ The reason `RemoveSpell` then `AddSpell` breaks (found in the original code): `A
 the outcome, while `Actor.AddSpell` applies the effects and updates the spell list at once. In one `Update` the add finds the spell still in the list, does not add it again, and the queued
 removal then removes it, so the ability is gone. With a frame between them the removal lands first. Seen in Automatic Attribute Advancement (`ApplyStat`: `SetNthEffectMagnitude`,
 `RemoveSpell`, `AddSpell`): the attribute abilities never applied and the character stats stayed at base.
+
+`EffectShader.Play` and `VisualEffect.Play` then `Stop` break for the same reason (found in the original code): `Play` creates the effect and hands it to the task queue
+(`TaskQueueInterface`, SE 38079, AE 39033), while `Stop` goes through the effects that are already playing (`ProcessLists::magicEffects`) at once and marks the matching ones as
+finished. In one `Update` the stop finds nothing, and the effect then starts with nobody left to stop it. `MQKillDragonScript` does this with `DragonHolesMagicFXS`, which has no
+time limit there, when a dragon's soul is absorbed.
 
 Measured with a custom unit test script (one run each, 3 samples per cell; "back to back" means both natives in one `Update`):
 

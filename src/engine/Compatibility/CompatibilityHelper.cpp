@@ -149,6 +149,15 @@ namespace
 				// Inferred: changes the marker state inline, queues the HUD notification
 				"AddToMap"
 			} },
+			{ "EffectShader", {
+				// Verified: queues the effect (task pool), while `Stop` only looks at effects that are already playing. A back-to-back pair leaves the effect on
+				// forever, see `MQKillDragonScript` (a dragon's death)
+				"Play"
+			} },
+			{ "VisualEffect", {
+				// Verified: adds its effect the same way as `EffectShader.Play`
+				"Play"
+			} },
 			{ "Scene", {
 				// Verified: scene start is polled with `Scene.IsPlaying`
 				"Start",
