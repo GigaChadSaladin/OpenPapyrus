@@ -37,14 +37,20 @@ namespace
 		// DIVERGENCE: vanilla only advanced `cur` when nothing was erased, and ended the pass when `cur` came back to the saved cursor.
 		// After an erase at the starting cursor `cur == a_cursor` still held, so the pass stopped after a single release and the rest of
 		// the cleanup budget went unused (the bug GC Bug Fix patches in ProcessArrayCleanup/ProcessObjectCleanup).
-		// Count the elements still to examine in this lap instead: an erase shifts the next element into `cur` (examined next, nothing
-		// skipped), a kept element advances `cur`, and the lap ends after every element present at the start was examined exactly once.
-		// The saved cursor is no longer compared, so erases before it (which shift it) or at the end (which clamp it) cannot end the lap early.
+		// Count the elements still to examine in this lap instead: an erase moves the last element into `cur` (examined
+		// next), a kept element advances `cur`, and the lap ends after as many steps as there were elements at the start.
+		// The saved cursor is no longer compared, so an erase cannot end the lap early.
 		auto remaining = a_array.size();
 		while (!empty && remaining > 0) {
 			--remaining;
 			if (a_shouldErase(a_array[cur])) {
-				a_array.erase(&a_array[cur]);  // the smart pointer releases the array's reference (original: decrement + free on zero)
+				// Move the last entry into the gap like the original, so an erase does not shift the whole list
+				auto dead = std::move(a_array[cur]);
+				if (cur + 1 < a_array.size()) {
+					a_array[cur] = std::move(a_array[a_array.size() - 1]);
+				}
+				a_array.pop_back();
+				dead = nullptr;  // releases the array's reference (original: decrement + free on zero)
 				empty = a_array.empty();
 				if (empty) {
 					break;
