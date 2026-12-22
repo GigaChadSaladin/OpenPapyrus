@@ -548,6 +548,12 @@ namespace Source::BSScript
 				}
 			}
 			CopyFromLinkedType(objectTypeInfo, linkedType, errorHandler);
+			// `~LinkContext` only gives back the memory of these maps, their entries still hold a reference to every state function
+			for (const auto& [stateName, stateFunctions] : linkedType.stateMap) {
+				if (stateFunctions != nullptr) {
+					std::destroy_at(stateFunctions);
+				}
+			}
 			delete unlinkedObject;
 		}
 	}
@@ -892,7 +898,10 @@ namespace Source::BSScript
 				}
 			}
 
-			function->~Function();
+			// The block came from the scrap heap that is stored right in front of it. The map it came from (`memberFunctions` or the state's own map) was emptied above, so `~Object` does not give it back
+			auto* const block = reinterpret_cast<std::byte*>(function) - sizeof(ScrapHeap*);
+			std::destroy_at(function);
+			(*reinterpret_cast<ScrapHeap**>(block))->Deallocate(block);
 		}
 
 		return result;
