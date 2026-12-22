@@ -615,11 +615,11 @@ stops after that single erase and the rest of the budget goes unused. A long lis
 entries keep piling up behind the cursor. This is the same bug the GC Bug Fix mod patches.
 
 **Engine:** the sweep counts the entries still to examine instead of comparing against the saved cursor. It starts with the list's
-size, and every step examines the entry at the cursor exactly once: an erased entry shifts the next one into the cursor (examined next,
-nothing skipped), a kept entry advances the cursor, and the cursor wraps at the end. The sweep stops when every entry that was present
-at the start has been examined, when the list becomes empty, or when the time budget runs out (unchanged; a budget of 0 or less is
-unlimited). The cursor is saved for the next call as before.
+size, and every step examines the entry at the cursor: the last entry takes the place of an erased one like in vanilla (examined next),
+a kept entry advances the cursor, and the cursor wraps at the end. The sweep stops after as many steps as there were entries at the
+start (an entry before the saved cursor can be left for the next sweep that way), when the list becomes empty, or when the time
+budget runs out (unchanged; a budget of 0 or less is unlimited). The cursor is saved for the next call as before.
 
 **Why:** a sweep that stops after one erase can not keep up when more than one entry per frame becomes garbage (the engine's own
-per-frame cleanup had re-created the vanilla bug). Because the saved cursor is no longer compared, an erase before it (which shifts it)
-or at the end of the list (which clamps it) cannot end the sweep early either.
+per-frame cleanup had re-created the vanilla bug). Because the saved cursor is no longer compared, an erase cannot
+end the sweep early either.

@@ -31,7 +31,13 @@ namespace
 			if (!a_shouldErase(a_array[cur])) {
 				++cur;
 			} else {
-				a_array.erase(&a_array[cur]);  // the smart pointer releases the array's reference (original: decrement + free on zero)
+				// Move the last entry into the gap like the original, so an erase does not shift the whole list
+				auto dead = std::move(a_array[cur]);
+				if (cur + 1 < a_array.size()) {
+					a_array[cur] = std::move(a_array[a_array.size() - 1]);
+				}
+				a_array.pop_back();
+				dead = nullptr;  // releases the array's reference (original: decrement + free on zero)
 				empty = a_array.empty();
 				if (!empty && a_cursor >= a_array.size()) {
 					a_cursor = a_array.size() - 1;

@@ -128,8 +128,8 @@ Everything below is a deliberate difference between `engine` and Skyrim's own be
     [engine README](src/engine/README.md#array-comparison-lock-order).
 - **Round-robin cleanup keeps going after an erase.** In vanilla, the per-frame sweeps that release detached objects and unreferenced
     arrays stop after a single erase when it happens at the starting position, so a backlog drains at about one entry per frame and the
-    rest of the cleanup budget goes unused (the bug the GC Bug Fix mod patches). The engine examines every entry that was present at the
-    start of the sweep exactly once, within the same time budget. See the [engine README](src/engine/README.md#round-robin-cleanup).
+    rest of the cleanup budget goes unused (the bug the GC Bug Fix mod patches). The engine takes as many steps as there were
+    entries at the start of the sweep, within the same time budget. See the [engine README](src/engine/README.md#round-robin-cleanup).
 
 ## Building
 
