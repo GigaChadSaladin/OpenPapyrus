@@ -68,6 +68,15 @@ namespace
 				"UnequipItemEx",
 				"EquipItemById",
 
+				// Verified: only sets a flag, and the combat ends later in the frame. A `StartCombat` or `SendAssaultAlarm` right after it is lost with it, which is what
+				// `DGIntimidateAliasScript` does
+				"StopCombat",
+
+				// Verified: the kill is queued (task pool). `IsDead` and everything done to the body still see a living actor until then
+				"Kill",
+				"KillSilent",
+				"EndDeferredKill",  // Queues the same kill if a lethal hit was held back since `StartDeferredKill`
+
 				// Inferred: queued as a VM functor
 				"AttachAshPile",
 				"MoveToPackageLocation",
@@ -87,6 +96,10 @@ namespace
 				"UpdateHairColor",       // Queued
 				"SaveGame",              // Request flag, the save happens later in the main loop
 				"LoadGame",              // Request flag, the load happens later in the main loop
+
+				// Verified: only stores the destination on the player, who travels at the start of the next frame. `RPDefault_CarriageSystem` compares the player's
+				// location with the destination right after it, and calls `MoveTo` if they differ
+				"FastTravel",
 
 				// Inferred: queued as a VM functor
 				"AddHavokBallAndSocketConstraint",
